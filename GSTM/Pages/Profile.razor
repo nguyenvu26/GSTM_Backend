@@ -1,0 +1,825 @@
+﻿@page "/profile"
+@using GSTM.Dtos
+@using GSTM.Requests
+@using GSTM.Response
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@using System.Net.Http.Json
+@using Newtonsoft.Json
+@inject IHttpClientFactory HttpClientFactory
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JSRuntime
+@inject ApiClient ApiClient
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<!-- Tailwind CSS CDN -->
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+
+<div class="min-h-screen bg-gradient-to-br from-gray-50 via-blue-50 to-indigo-100 py-8 px-4">
+    <div class="container mx-auto">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <!-- Profile Sidebar -->
+            <div class="lg:col-span-1">
+                <div class="overflow-hidden border-0 shadow-xl bg-white bg-opacity-80 backdrop-blur-sm rounded-lg">
+                    <div class="h-32 bg-gradient-to-r from-blue-600 to-indigo-600"></div>
+                    <div class="relative pt-0 pb-6">
+                        <div class="flex flex-col items-center -mt-16">
+                            <div class="relative">
+                                <img src="@(string.IsNullOrEmpty(member?.Image) ? $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(member?.Name ?? "User")}&background=random" : member.Image)"
+                                     alt="Avatar"
+                                     class="w-32 h-32 rounded-full border-4 border-white shadow-lg" />
+                                <button class="absolute bottom-0 right-0 rounded-full w-10 h-10 bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center"
+                                        @onclick="ShowUploadModal">
+                                    <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h4l2-2h4l2 2h4a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <div class="text-center mt-4 space-y-2">
+                                <h1 class="text-2xl font-bold text-gray-900">@(member?.Name ?? "User")</h1>
+                                <p class="text-gray-600 flex items-center justify-center gap-1">
+                                    <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                    </svg>
+                                    @(member?.Email ?? "email@example.com")
+                                </p>
+                                <span class="bg-green-100 text-green-800 text-xs font-medium px-2.5 py-0.5 rounded">Hoạt động</span>
+                            </div>
+                            <div class="w-full mt-6 space-y-4 p-3">
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div class="text-center p-3 bg-blue-50 rounded-lg">
+                                        <div class="text-2xl font-bold text-blue-600">@groups.Count</div>
+                                        <div class="text-sm text-gray-600">Nhóm</div>
+                                    </div>
+                                    <div class="text-center p-3 bg-indigo-50 rounded-lg">
+                                        <div class="text-2xl font-bold text-indigo-600">@(groups.Sum(g => g.TaskCount))</div>
+                                        <div class="text-sm text-gray-600">Nhiệm vụ</div>
+                                    </div>
+                                </div>
+                                <button class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-5 py-3 rounded-lg"
+                                        @onclick="ShowEditModal">
+                                    <svg class="w-4 h-4 mr-2 inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                    </svg>
+                                    Chỉnh sửa hồ sơ
+                                </button>
+                                <button class="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white px-5 py-3 rounded-lg"
+                                        @onclick="ShowChangePasswordModal">
+                                    <svg class="w-5 h-5 mr-2 inline" xmlns="http://www.w3.org/2000/svg" fill="none"
+                                         viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                              d="M12 11c.828 0 1.5.672 1.5 1.5S12.828 14 12 14s-1.5-.672-1.5-1.5S11.172 11 12 11zm6-4V7a6 6 0 00-12 0v2a2 2 0 00-2 2v7a2 2 0 002 2h12a2 2 0 002-2v-7a2 2 0 00-2-2z" />
+                                    </svg>
+                                    Đổi mật khẩu
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Content -->
+            <div class="lg:col-span-2 space-y-6">
+                <!-- About Section -->
+                <div class="border-0 shadow-lg bg-white bg-opacity-80 backdrop-blur-sm rounded-lg">
+                    <div class="px-6 py-4 border-b border-gray-200">
+                        <h3 class="flex items-center gap-2 text-lg font-semibold text-blue-600">
+                            <svg class="w-5 h-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                            </svg>
+                            Thông tin cá nhân
+                        </h3>
+                    </div>
+                    <div class="p-6 space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div class="p-4 bg-gray-50 rounded-lg">
+                                <label class="text-sm font-medium text-gray-600">Họ và tên</label>
+                                <p class="text-lg font-semibold text-gray-900 mt-1">@(member?.Name ?? "User")</p>
+                            </div>
+                            <div class="p-4 bg-gray-50 rounded-lg">
+                                <label class="text-sm font-medium text-gray-600">Email</label>
+                                <p class="text-lg text-gray-900 mt-1">@(member?.Email ?? "email@example.com")</p>
+                            </div>
+                        </div>
+                        <div class="p-4 bg-gray-50 rounded-lg">
+                            <label class="text-sm font-medium text-gray-600">Mô tả bản thân</label>
+                            <p class="text-gray-900 mt-2 leading-relaxed">@(string.IsNullOrEmpty(member?.Description) ? "Chưa có mô tả" : member.Description)</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Groups Section -->
+                <div class="border-0 shadow-lg bg-white bg-opacity-80 backdrop-blur-sm rounded-lg">
+                    <div class="px-6 py-4 border-b border-gray-200 flex flex-row items-center justify-between">
+                        <h3 class="flex items-center gap-2 text-lg font-semibold text-blue-600">
+                            <svg class="w-5 h-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 005.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                            </svg>
+                            Nhóm tham gia (@groups.Count)
+                        </h3>
+                        <button class="text-sm text-gray-600 hover:text-gray-800 flex items-center gap-2" @onclick="ToggleGroups">
+                            <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                            @(showGroups ? "Ẩn nhóm" : "Xem tất cả")
+                        </button>
+                    </div>
+                    @if (showGroups)
+                    {
+                        <div class="p-6">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                @foreach (var g in groups)
+                                {
+                                    <div class="p-4 border border-gray-200 rounded-lg hover:shadow-md transition-shadow cursor-pointer"
+                                         @onclick="@(() => NavigateToGroup(g.GroupId))">
+                                        <div class="flex items-center gap-3">
+                                            <img src="https://ui-avatars.com/api/?name=@Uri.EscapeDataString(g.Name)&background=random"
+                                                 class="w-12 h-12 rounded-full shadow"
+                                                 alt="Group Avatar" />
+                                            <div class="flex-1">
+                                                <h4 class="font-semibold text-gray-900">@g.Name</h4>
+                                                <p class="text-sm text-gray-600">@((g.TaskCount > 0) ? $"{g.TaskCount} nhiệm vụ đang thực hiện" : "Không có nhiệm vụ")</p>
+                                            </div>
+                                            <span class="text-xs border border-gray-300 rounded px-2 py-1">
+                                                @(g.LeaderId == member?.MemberId ? "Leader" : "Member")
+                                            </span>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <!-- Activity Timeline -->
+                <div class="border-0 shadow-lg bg-white bg-opacity-80 backdrop-blur-sm rounded-lg">
+                    <div class="px-6 py-4 border-b border-gray-200">
+                        <h3 class="flex items-center gap-2 text-lg font-semibold text-blue-600">
+                            <svg class="w-5 h-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            Hoạt động gần đây
+                        </h3>
+                    </div>
+                    <div class="p-6 space-y-4">
+                        @if (activities.Any())
+                        {
+                            @foreach (var activity in activities)
+                            {
+                                <div class="flex items-start gap-4">
+                                    <div class="w-3 h-3 rounded-full @activity.Color mt-2 flex-shrink-0"></div>
+                                    <div class="flex-1">
+                                        <p class="text-gray-900">
+                                            <span class="font-medium">@activity.Action</span> "@activity.Target"
+                                        </p>
+                                        <p class="text-sm text-gray-500">@activity.Time</p>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            <p class="text-gray-600">Chưa có hoạt động nào.</p>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal chỉnh sửa thông tin -->
+@if (showEditModal)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
+            <h4 class="text-xl font-bold text-indigo-600 mb-6">Chỉnh sửa thông tin</h4>
+            <EditForm Model="@editMember" OnValidSubmit="HandleUpdate">
+                <DataAnnotationsValidator />
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tên</label>
+                        <InputText @bind-Value="@editMember.Name" class="w-full p-3 border border-gray-300 rounded-lg" />
+                        <ValidationMessage For="@(() => editMember.Name)" class="text-red-500 text-xs mt-1" />
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Email</label>
+                        <InputText @bind-Value="@editMember.Email" class="w-full p-3 border bg-gray-100 rounded-lg" disabled />
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Mô tả bản thân</label>
+                        <InputTextArea @bind-Value="@editMember.Description" class="w-full p-3 border border-gray-300 rounded-lg" rows="4" />
+                        <ValidationMessage For="@(() => editMember.Description)" class="text-red-500 text-xs mt-1" />
+                    </div>
+                    @if (!string.IsNullOrEmpty(editErrorMessage))
+                    {
+                        <div class="text-red-500 text-xs mt-1">@editErrorMessage</div>
+                    }
+                </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="submit" class="bg-indigo-600 text-white px-6 py-3 rounded-lg hover:bg-indigo-700 transition">Lưu</button>
+                    <button type="button" class="bg-gray-300 text-gray-800 px-6 py-3 rounded-lg hover:bg-gray-400 transition"
+                            @onclick="() => showEditModal = false">
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Modal upload ảnh -->
+@if (showUploadModal)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
+            <h4 class="text-xl font-bold text-indigo-600 mb-6">Cập nhật ảnh đại diện</h4>
+            <EditForm Model="@this" OnValidSubmit="HandleUploadAvatar">
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Chọn ảnh</label>
+                        <InputFile OnChange="@HandleFileSelection" accept="image/*" class="w-full p-3 border border-gray-300 rounded-lg" />
+                        @if (!string.IsNullOrEmpty(imageError))
+                        {
+                            <div class="text-red-500 text-xs mt-1">@imageError</div>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(uploadErrorMessage))
+                    {
+                        <div class="text-red-500 text-xs mt-1">@uploadErrorMessage</div>
+                    }
+                </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="submit" class="bg-indigo-600 text-white px-6 py-3 rounded-lg hover:bg-indigo-700 transition" disabled="@(selectedFile == null)">Lưu</button>
+                    <button type="button" class="bg-gray-300 text-gray-800 px-6 py-3 rounded-lg hover:bg-gray-400 transition"
+                            @onclick="() => showUploadModal = false">
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+@if (showChangePasswordModal)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
+            <h4 class="text-xl font-bold text-purple-600 mb-6">Đổi mật khẩu</h4>
+
+            @if (!isOtpSent)
+            {
+                <!-- Email Input -->
+                <EditForm Model="forgotPasswordRequest" OnValidSubmit="RequestOtp" FormName="changePasswordEmail">
+                    <DataAnnotationsValidator />
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Email</label>
+                            <InputText id="email" @bind-Value="forgotPasswordRequest.Email" class="w-full p-3 border border-gray-300 rounded-lg" placeholder=" " />
+                            <ValidationMessage For="@(() => forgotPasswordRequest.Email)" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        @if (!string.IsNullOrEmpty(changePasswordErrorMessage))
+                        {
+                            <div class="text-red-500 text-xs mt-1">@changePasswordErrorMessage</div>
+                        }
+                    </div>
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="submit" class="bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 transition" disabled="@isLoadingInitialRequestOtp">
+                            @if (isLoadingInitialRequestOtp)
+                            {
+                                <span class="loader mr-2"></span>
+                            }
+                            Gửi mã OTP
+                        </button>
+                        <button type="button" class="bg-gray-300 text-gray-800 px-6 py-3 rounded-lg hover:bg-gray-400 transition"
+                                @onclick="() => showChangePasswordModal = false">
+                            Hủy
+                        </button>
+                    </div>
+                </EditForm>
+            }
+            else if (!isOtpVerified)
+            {
+                <!-- OTP Input -->
+                <EditForm Model="verifyOtpRequest" OnValidSubmit="VerifyOtp" FormName="changePasswordOtp">
+                    <DataAnnotationsValidator />
+                    <div class="space-y-4">
+                        <p class="text-gray-700 text-sm">Mã OTP đã được gửi đến <strong>@forgotPasswordRequest.Email</strong>. Vui lòng kiểm tra email (bao gồm thư mục spam).</p>
+                        <p class="text-gray-700 text-sm">Mã OTP hết hạn sau: <span class="font-bold">@otpCountdown</span></p>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Mã OTP</label>
+                            <InputText id="otp" @bind-Value="verifyOtpRequest.OtpCode" class="w-full p-3 border border-gray-300 rounded-lg" placeholder=" " />
+                            <ValidationMessage For="@(() => verifyOtpRequest.OtpCode)" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        @if (!string.IsNullOrEmpty(changePasswordErrorMessage))
+                        {
+                            <div class="text-red-500 text-xs mt-1">@changePasswordErrorMessage</div>
+                        }
+                    </div>
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="submit" class="bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 transition" disabled="@isLoadingVerifyOtp">
+                            @if (isLoadingVerifyOtp)
+                            {
+                                <span class="loader mr-2"></span>
+                            }
+                            Xác minh
+                        </button>
+                        <button type="button" class="bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700 transition" @onclick="ResendOtp" disabled="@isLoadingResendOtp">
+                            @if (isLoadingResendOtp)
+                            {
+                                <span class="loader mr-2"></span>
+                            }
+                            Gửi lại
+                        </button>
+                        <button type="button" class="bg-gray-300 text-gray-800 px-6 py-3 rounded-lg hover:bg-gray-400 transition"
+                                @onclick="() => showChangePasswordModal = false">
+                            Hủy
+                        </button>
+                    </div>
+                </EditForm>
+            }
+            else
+            {
+                <!-- Reset Password Input -->
+                <EditForm Model="resetPasswordRequest" OnValidSubmit="ResetPassword" FormName="changePassword">
+                    <DataAnnotationsValidator />
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Mật khẩu mới</label>
+                            <InputText id="newPassword" type="password" @bind-Value="resetPasswordRequest.NewPassword" class="w-full p-3 border border-gray-300 rounded-lg" placeholder=" " />
+                            <ValidationMessage For="@(() => resetPasswordRequest.NewPassword)" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Xác nhận mật khẩu</label>
+                            <InputText id="confirmPassword" type="password" @bind-Value="confirmPassword" class="w-full p-3 border border-gray-300 rounded-lg" placeholder=" " />
+                            <ValidationMessage For="@(() => confirmPassword)" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        @if (!string.IsNullOrEmpty(changePasswordErrorMessage))
+                        {
+                            <div class="text-red-500 text-xs mt-1">@changePasswordErrorMessage</div>
+                        }
+                    </div>
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="submit" class="bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 transition" disabled="@isLoadingResetPassword">
+                            @if (isLoadingResetPassword)
+                            {
+                                <span class="loader mr-2"></span>
+                            }
+                            Đổi mật khẩu
+                        </button>
+                        <button type="button" class="bg-gray-300 text-gray-800 px-6 py-3 rounded-lg hover:bg-gray-400 transition"
+                                @onclick="() => showChangePasswordModal = false">
+                            Hủy
+                        </button>
+                    </div>
+                </EditForm>
+            }
+        </div>
+    </div>
+}
+
+<!-- Success/Error Messages -->
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="fixed top-4 right-4 p-4 bg-red-100 text-red-700 rounded-lg text-sm font-medium shadow animate-fade-in">@errorMessage</div>
+}
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="fixed top-4 right-4 p-4 bg-green-100 text-green-700 rounded-lg text-sm font-medium shadow animate-fade-in">@successMessage</div>
+}
+
+<style>
+    .loader {
+        border: 3px solid #f3f3f3;
+        border-top: 3px solid #8b5cf6;
+        border-radius: 50%;
+        width: 18px;
+        height: 18px;
+        animation: spin 1s linear infinite;
+        display: inline-block;
+    }
+
+    @@keyframes spin {
+        0% {
+            transform: rotate(0deg);
+        }
+
+        100% {
+            transform: rotate(360deg);
+        }
+    }
+</style>
+
+@code {
+    private MemberDto? member;
+    private List<GroupSummaryDto> groups = new();
+    private List<Activity> activities = new();
+    private string? errorMessage;
+    private string? editErrorMessage;
+    private string? uploadErrorMessage;
+    private string? successMessage;
+    private string? imageError;
+    private bool showGroups = false;
+    private bool showEditModal = false;
+    private bool showUploadModal = false;
+    private MemberDto editMember = new();
+    private IBrowserFile? selectedFile;
+
+    private class Activity
+    {
+        public string Action { get; set; } = string.Empty;
+        public string Target { get; set; } = string.Empty;
+        public string Time { get; set; } = string.Empty;
+        public string Color { get; set; } = string.Empty;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            var memberId = user.FindFirst("memberId")?.Value;
+            if (string.IsNullOrEmpty(memberId))
+            {
+                errorMessage = "Không tìm thấy ID người dùng.";
+                return;
+            }
+
+            member = await ApiClient.GetFromJsonAsync<MemberDto>($"/api/member/{memberId}");
+            groups = await ApiClient.GetFromJsonAsync<List<GroupSummaryDto>>($"/api/member/{memberId}/groups") ?? new();
+
+            // Mock activities (có thể thay bằng API thực tế)
+            activities = new List<Activity>
+            {
+                new Activity { Action = "Tham gia nhóm", Target = "Dự án Web App", Time = "2 giờ trước", Color = "bg-green-500" },
+                new Activity { Action = "Hoàn thành nhiệm vụ", Target = "Thiết kế UI", Time = "5 giờ trước", Color = "bg-blue-500" },
+                new Activity { Action = "Cập nhật hồ sơ", Target = "Thông tin cá nhân", Time = "1 ngày trước", Color = "bg-purple-500" },
+                new Activity { Action = "Tạo nhiệm vụ mới", Target = "Code review", Time = "2 ngày trước", Color = "bg-orange-500" }
+            };
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task HandleFileSelection(InputFileChangeEventArgs e)
+    {
+        selectedFile = e.File;
+        if (selectedFile != null)
+        {
+            if (selectedFile.Size > 5 * 1024 * 1024) // Giới hạn 5MB
+            {
+                imageError = "Kích thước ảnh không được vượt quá 5MB.";
+                selectedFile = null;
+                return;
+            }
+            imageError = null;
+        }
+    }
+
+    private async Task HandleUpdate()
+    {
+        editErrorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(editMember.Name))
+        {
+            editErrorMessage = "Tên là bắt buộc.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(editMember.Email))
+        {
+            editErrorMessage = "Email là bắt buộc.";
+            return;
+        }
+
+        try
+        {
+            var updateRequest = new UpdateProfileRequest
+            {
+                Name = editMember.Name,
+                Email = editMember.Email,
+                Description = editMember.Description
+            };
+
+            var profileResponse = await ApiClient.PutAsync<MemberDto, UpdateProfileRequest>($"api/member/{editMember.MemberId}", updateRequest);
+            if (profileResponse != null)
+            {
+                member = profileResponse;
+                successMessage = "Cập nhật thông tin hồ sơ thành công!";
+                showEditModal = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                var errorResponse = JsonConvert.DeserializeObject<ErrorResponse>(ex.Message);
+                if (errorResponse?.Errors != null)
+                {
+                    editErrorMessage = string.Join("; ", errorResponse.Errors.SelectMany(e => e.Value));
+                }
+                else
+                {
+                    editErrorMessage = "Lỗi khi cập nhật hồ sơ: " + ex.Message;
+                }
+            }
+            catch
+            {
+                editErrorMessage = "Lỗi khi cập nhật hồ sơ: " + ex.Message;
+            }
+        }
+    }
+
+    private async Task HandleUploadAvatar()
+    {
+        uploadErrorMessage = null;
+
+        if (selectedFile == null)
+        {
+            uploadErrorMessage = "Vui lòng chọn một ảnh.";
+            return;
+        }
+
+        try
+        {
+            var formData = new MultipartFormDataContent();
+            var fileContent = new StreamContent(selectedFile.OpenReadStream(5 * 1024 * 1024));
+            formData.Add(fileContent, "imageFile", selectedFile.Name);
+
+            Console.WriteLine($"Uploading avatar: File={selectedFile.Name}");
+
+            var avatarResponse = await ApiClient.PostAsync<MemberDto, MultipartFormDataContent>($"api/member/{member!.MemberId}/upload-avatar", formData);
+            if (avatarResponse != null)
+            {
+                member = avatarResponse;
+                successMessage = "Cập nhật ảnh đại diện thành công!";
+                showUploadModal = false;
+                selectedFile = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                var errorResponse = JsonConvert.DeserializeObject<ErrorResponse>(ex.Message);
+                if (errorResponse?.Errors != null)
+                {
+                    uploadErrorMessage = string.Join("; ", errorResponse.Errors.SelectMany(e => e.Value));
+                }
+                else
+                {
+                    uploadErrorMessage = "Lỗi khi cập nhật ảnh đại diện: " + ex.Message;
+                }
+            }
+            catch
+            {
+                uploadErrorMessage = "Lỗi khi cập nhật ảnh đại diện: " + ex.Message;
+            }
+        }
+    }
+
+    private void ToggleGroups() => showGroups = !showGroups;
+
+    private void ShowEditModal()
+    {
+        if (member != null)
+        {
+            editMember = new MemberDto
+            {
+                MemberId = member.MemberId,
+                Name = member.Name,
+                Email = member.Email,
+                Description = member.Description
+            };
+            showEditModal = true;
+        }
+    }
+
+    private void ShowUploadModal()
+    {
+        selectedFile = null;
+        imageError = null;
+        uploadErrorMessage = null;
+        showUploadModal = true;
+    }
+
+    private void NavigateToGroup(string groupId) => Navigation.NavigateTo($"/groups/{groupId}");
+
+    private class ErrorResponse
+    {
+        public Dictionary<string, string[]> Errors { get; set; }
+    }
+
+    private bool showChangePasswordModal = false;
+    private ForgotPasswordRequest forgotPasswordRequest = new();
+    private VerifyOtpRequest verifyOtpRequest = new();
+    private ResetPasswordRequest resetPasswordRequest = new();
+    private string confirmPassword = "";
+    private string? changePasswordErrorMessage;
+    private bool isOtpSent = false;
+    private bool isOtpVerified = false;
+    private string? resetToken;
+    private bool isLoadingInitialRequestOtp = false;
+    private bool isLoadingResendOtp = false;
+    private bool isLoadingVerifyOtp = false;
+    private bool isLoadingResetPassword = false;
+    private string otpCountdown = "10:00";
+    private CancellationTokenSource? countdownCts;
+
+    private void ShowChangePasswordModal()
+    {
+        forgotPasswordRequest.Email = member?.Email ?? "";
+        changePasswordErrorMessage = null;
+        isOtpSent = false;
+        isOtpVerified = false;
+        showChangePasswordModal = true;
+    }
+
+    private async Task RequestOtp()
+    {
+        try
+        {
+            changePasswordErrorMessage = null;
+            isLoadingInitialRequestOtp = true;
+            StateHasChanged();
+
+            var response = await ApiClient.PostWithoutAuthAsync<ApiResponse<bool>, ForgotPasswordRequest>("api/auth/forgot-password", forgotPasswordRequest);
+
+            if (response.Success)
+            {
+                isOtpSent = true;
+                verifyOtpRequest.Email = forgotPasswordRequest.Email;
+                await StartOtpCountdown();
+            }
+            else
+            {
+                changePasswordErrorMessage = response.ErrorMessage;
+            }
+        }
+        catch(Exception ex)
+        {
+            changePasswordErrorMessage = $"Đã xảy ra lỗi khi gửi yêu cầu OTP. Vui lòng thử lại.";
+        }
+        finally
+        {
+            isLoadingInitialRequestOtp = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResendOtp()
+    {
+        try
+        {
+            changePasswordErrorMessage = null;
+            isLoadingResendOtp = true;
+            StateHasChanged();
+
+            var response = await ApiClient.PostWithoutAuthAsync<ApiResponse<bool>, ForgotPasswordRequest>("api/auth/forgot-password", forgotPasswordRequest);
+
+            if (response.Success)
+            {
+                _ = StartOtpCountdown();
+            }
+            else
+            {
+                changePasswordErrorMessage = response.ErrorMessage;
+            }
+        }
+        catch
+        {
+            changePasswordErrorMessage = "Đã xảy ra lỗi khi gửi lại OTP. Vui lòng thử lại.";
+        }
+        finally
+        {
+            isLoadingResendOtp = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task VerifyOtp()
+    {
+        try
+        {
+            changePasswordErrorMessage = null;
+            isLoadingVerifyOtp = true;
+            StateHasChanged();
+
+            var response = await ApiClient.PostWithoutAuthAsync<ApiResponse<string>, VerifyOtpRequest>("api/auth/verify-otp", verifyOtpRequest);
+
+            if (response.Success)
+            {
+                resetToken = response.Data;
+                resetPasswordRequest.Email = verifyOtpRequest.Email;
+                isOtpVerified = true;
+            }
+            else
+            {
+                changePasswordErrorMessage = response.ErrorMessage;
+            }
+        }
+        catch
+        {
+            changePasswordErrorMessage = "Đã xảy ra lỗi khi xác minh OTP. Vui lòng thử lại.";
+        }
+        finally
+        {
+            isLoadingVerifyOtp = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResetPassword()
+    {
+        try
+        {
+            changePasswordErrorMessage = null;
+
+            if (resetPasswordRequest.NewPassword != confirmPassword)
+            {
+                changePasswordErrorMessage = "Mật khẩu xác nhận không khớp.";
+                return;
+            }
+
+            isLoadingResetPassword = true;
+            StateHasChanged();
+
+            resetPasswordRequest.Token = resetToken;
+            var response = await ApiClient.PostWithoutAuthAsync<ApiResponse<bool>, ResetPasswordRequest>("api/auth/reset-password", resetPasswordRequest);
+
+            if (response.Success)
+            {
+                successMessage = "Đổi mật khẩu thành công!";
+                showChangePasswordModal = false;
+            }
+            else
+            {
+                changePasswordErrorMessage = response.ErrorMessage;
+            }
+        }
+        catch
+        {
+            changePasswordErrorMessage = "Đã xảy ra lỗi khi đổi mật khẩu. Vui lòng thử lại.";
+        }
+        finally
+        {
+            isLoadingResetPassword = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task StartOtpCountdown()
+    {
+        countdownCts?.Cancel();
+        countdownCts = new CancellationTokenSource();
+        var token = countdownCts.Token;
+
+        var expiresAt = DateTime.Now.AddMinutes(10);
+
+        try
+        {
+            while (DateTime.Now < expiresAt)
+            {
+                if (token.IsCancellationRequested)
+                    break;
+
+                var timeLeft = expiresAt - DateTime.Now;
+                otpCountdown = $"{timeLeft.Minutes:D2}:{timeLeft.Seconds:D2}";
+                StateHasChanged();
+                await Task.Delay(1000, token);
+            }
+
+            if (!token.IsCancellationRequested)
+            {
+                otpCountdown = "Hết hạn";
+                changePasswordErrorMessage = "Mã OTP đã hết hạn. Vui lòng yêu cầu mã mới.";
+                StateHasChanged();
+            }
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        countdownCts?.Cancel();
+        countdownCts?.Dispose();
+    }
+}

@@ -1,0 +1,238 @@
+﻿@page "/groups/{GroupId}/chat"
+@using GSTM.Dtos
+@using GSTM.Requests
+@using GSTM.Response
+@using GSTM.Services
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.SignalR.Client
+@using Microsoft.JSInterop
+@using System.Security.Claims
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JSRuntime
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject ApiClient ApiClient
+@inject ProtectedLocalStorage localStorage
+@inject SignalRService SignalRService
+@attribute [Authorize]
+
+<style>
+    .hide-scrollbar {
+        scrollbar-width: none; /* Firefox */
+        -ms-overflow-style: none; /* IE 10+ */
+    }
+
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none; /* Chrome, Safari and Opera */
+        }
+</style>
+
+@{
+    DateTime? previousDate = null;
+}
+
+@if (errorMessage != null)
+{
+    <div class="bg-red-100 text-red-700 p-4 rounded-xl shadow-md max-w-lg mx-auto">
+        <p>@errorMessage</p>
+    </div>
+}
+else
+{
+    <div class="bg-white rounded-xl shadow-lg flex flex-col z-[200] mt-2">
+        <!-- Header -->
+        <div class="flex items-center justify-between p-4 border-b border-gray-200">
+            <div class="flex items-center gap-3">
+                <h3 class="text-lg font-semibold text-gray-900">Trò chuyện nhóm</h3>
+            </div>
+            <div class="flex items-center gap-3">
+                <button class="text-blue-500 hover:text-blue-700" title="Gọi video" onclick="openVideoCall('@GroupId')">
+                    <i class="fas fa-video text-xl"></i>
+                </button>
+            </div>
+        </div>
+        <!-- Chat Content -->
+        <div class="chat-container flex flex-col h-[80vh]">
+            <div class="overflow-y-auto overflow-x-hidden mb-4 flex-1 hide-scrollbar p-4" @ref="chatContainer">
+                @if (messages == null || !messages.Any())
+                {
+                    <div class="text-center text-gray-600 mt-4 text-sm">
+                        <p>Hãy là người bắt đầu cuộc trò chuyện!</p>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var message in messages)
+                    {
+                        var isCurrentUser = message.SenderId == currentUserId;
+                        var alignment = isCurrentUser ? "justify-end" : "justify-start";
+                        var bubbleColor = isCurrentUser ? "bg-indigo-100" : "bg-gray-200";
+                        var avatar = !string.IsNullOrEmpty(message.Image)
+                        ? message.Image
+                        : $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(message.SenderName)}&background=random";
+                        var messageDate = message.SentAt.Date;
+
+                        @if (previousDate == null || previousDate != messageDate)
+                        {
+                            <div class="text-center text-gray-500 text-sm my-4">
+                                @message.SentAt.ToString("dd/MM/yyyy")
+                            </div>
+                            previousDate = messageDate;
+                        }
+
+                        <div class="flex mb-4 items-end @alignment gap-2">
+                            @if (!isCurrentUser)
+                            {
+                                <div class="relative group">
+                                    <img src="@avatar" alt="Avatar" class="w-8 h-8 rounded-full" />
+                                    <div class="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-1 px-2 py-1 text-xs text-white bg-gray-800 rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-[210]">
+                                        @message.SenderName
+                                    </div>
+                                </div>
+                            }
+                            <div class="@bubbleColor p-3 rounded-lg max-w-xs break-words">
+                                <p class="text-sm">@message.Content</p>
+                                <p class="text-xs text-gray-500 mt-1">@message.SentAt.ToString("HH:mm")</p>
+                            </div>
+                            @if (isCurrentUser)
+                            {
+                                <div class="relative group">
+                                    <img src="@avatar" alt="Avatar" class="w-8 h-8 rounded-full" />
+                                    <div class="absolute bottom-full right-1/2 transform translate-x-1/2 mb-1 px-2 py-1 text-xs text-white bg-gray-800 rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-[210]">
+                                        @message.SenderName
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+            <div class="flex gap-2 mt-auto p-4 border-t border-gray-200">
+                <input @bind="newMessage" @bind:event="oninput" class="border p-2 flex-1 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Nhập tin nhắn..." @onkeydown="@(e => e.Key == "Enter" ? SendMessage() : Task.CompletedTask)" />
+                <button @onclick="SendMessage" class="bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 transition">Gửi</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string GroupId { get; set; }
+    private List<MessageDto> messages = new();
+    private string newMessage = "";
+    private string currentUserId;
+    private HubConnection hubConnection;
+    private ElementReference chatContainer;
+    private bool isInitialized = false;
+    private string? errorMessage;
+    private string? userImage;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !isInitialized)
+        {
+            isInitialized = true;
+
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            currentUserId = user.FindFirst("memberId")?.Value;
+            userImage = user.FindFirst("image")?.Value;
+            if (string.IsNullOrEmpty(currentUserId))
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            await LoadMessages();
+
+            await SignalRService.InitializeAsync();
+            hubConnection = SignalRService.GetHubConnection();
+
+            hubConnection.On<string, string, string, DateTime>("ReceiveGroupMessage", async (senderId, senderName, content, sentAt) =>
+            {
+                if (senderId != currentUserId)
+                {
+                    await InvokeAsync(() =>
+                    {
+                        messages.Add(new MessageDto { SenderId = senderId, SenderName = senderName, Content = content, SentAt = sentAt });
+                        StateHasChanged();
+                    });
+                }
+                await JSRuntime.InvokeVoidAsync("scrollToBottom", chatContainer);
+            });
+
+            try
+            {
+                await hubConnection.StartAsync();
+                await hubConnection.InvokeAsync("JoinGroup", GroupId);
+                Console.WriteLine("GroupChat: SignalR connection started.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"GroupChat: SignalR connection failed: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task LoadMessages()
+    {
+        try
+        {
+            var response = await ApiClient.GetFromJsonAsync<List<MessageDto>>($"api/message/group/{GroupId}");
+            if (response != null)
+            {
+                messages = response;
+                StateHasChanged();
+                await JSRuntime.InvokeVoidAsync("scrollToBottom", chatContainer);
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"GroupChat: Error loading meessage: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+
+    private async Task SendMessage()
+    {
+        if (string.IsNullOrWhiteSpace(newMessage)) return;
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var senderName = authState.User.FindFirst("name")?.Value;
+            var res = await ApiClient.PostAsync<bool, SendMessageRequest>($"api/message/group/{GroupId}", new SendMessageRequest { Content = newMessage });
+            if (res)
+            {
+                messages.Add(new MessageDto { SenderId = currentUserId, SenderName = senderName, Content = newMessage, SentAt = DateTime.Now, Image = userImage });
+                await hubConnection.InvokeAsync("SendGroupMessage", GroupId, currentUserId, senderName, newMessage);
+                newMessage = "";
+                StateHasChanged();
+                await JSRuntime.InvokeVoidAsync("scrollToBottom", chatContainer);
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"GroupChat: Error sending meessage: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+}

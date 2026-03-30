@@ -1,0 +1,299 @@
+﻿@page "/register"
+@layout LoginLayout
+@using GSTM.Models
+@using GSTM.Pages.Shared
+@using GSTM.Requests
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@using GSTM.Response
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@inject ApiClient ApiClient
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject MessageStateService MessageState
+
+<style>
+    body, html {
+        overflow: hidden;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    .register-container {
+        background-image: url('https://images.unsplash.com/photo-1515268064940-5150b7c29f35?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D');
+        background-size: cover;
+        background-position: center;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+    }
+
+    .register-card {
+        position: relative;
+        z-index: 2;
+        background: rgba(255, 255, 255, 0.1);
+        backdrop-filter: blur(15px);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 20px;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+        padding: 3rem;
+        width: 100%;
+        max-width: 420px;
+        margin: 1rem;
+        animation: fadeIn 0.8s ease-out;
+    }
+
+    @@keyframes fadeIn {
+        from {
+            opacity: 0;
+            transform: translateY(20px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    .form-group {
+        position: relative;
+        margin-bottom: 2rem;
+    }
+
+        .form-group label {
+            position: absolute;
+            top: 50%;
+            left: 1rem;
+            transform: translateY(-50%);
+            color: #d1d5db; /* Đồng bộ màu với forgot-password */
+            font-size: 1rem;
+            transition: all 0.3s ease;
+            pointer-events: none;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            background: rgba(255, 255, 255, 0.15);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 8px;
+            color: #ffffff;
+            font-size: 1rem;
+            transition: all 0.3s ease;
+        }
+
+            .form-group input:focus {
+                outline: none;
+                border-color: #60a5fa;
+                box-shadow: 0 0 8px rgba(96, 165, 250, 0.3);
+            }
+
+                .form-group input:focus + label,
+                .form-group input:not(:placeholder-shown) + label {
+                    top: -0.5rem;
+                    left: 0.75rem;
+                    font-size: 0.75rem;
+                    color: #60a5fa;
+                    background: rgba(255, 255, 255, 0.1);
+                    padding: 0 0.25rem;
+                }
+
+    .register-button {
+        width: 100%;
+        padding: 0.75rem;
+        background: linear-gradient(45deg, #ef4444, #b91c1c);
+        border: none;
+        border-radius: 8px;
+        color: white;
+        font-size: 1rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        position: relative;
+        overflow: hidden;
+    }
+
+        .register-button::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: width 0.6s ease, height 0.6s ease;
+        }
+
+        .register-button:hover::before {
+            width: 300px;
+            height: 300px;
+        }
+
+        .register-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 20px rgba(239, 68, 68, 0.4);
+        }
+
+    .login-button {
+        width: 100%;
+        padding: 0.75rem;
+        background: linear-gradient(45deg, #3b82f6, #8b5cf6);
+        border: none;
+        border-radius: 8px;
+        color: white;
+        font-size: 1rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        position: relative;
+        overflow: hidden;
+    }
+
+        .login-button::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: width 0.6s ease, height 0.6s ease;
+        }
+
+        .login-button:hover::before {
+            width: 300px;
+            height: 300px;
+        }
+
+        .login-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 20px rgba(59, 130, 246, 0.4);
+        }
+
+    .error-message {
+        background: rgba(239, 68, 68, 0.2);
+        padding: 0.75rem;
+        border-radius: 8px;
+        border-left: 4px solid #ef4444;
+        color: #f87171;
+        font-size: 0.875rem;
+        margin-top: 1.5rem;
+        animation: slideIn 0.5s ease-out;
+    }
+
+    @@keyframes slideIn {
+        from {
+            opacity: 0;
+            transform: translateX(-10px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateX(0);
+        }
+    }
+</style>
+
+<div class="register-container">
+    <div class="register-card">
+        <h2 class="text-3xl font-bold text-center text-white mb-10">Đăng Ký</h2>
+
+        <EditForm Model="@registerRequest" OnValidSubmit="HandleRegister">
+            <DataAnnotationsValidator />
+
+            <div class="form-group">
+                <InputText id="name" @bind-Value="registerRequest.Name" placeholder=" " />
+                <label for="name">Tên</label>
+                <ValidationMessage For="@(() => registerRequest.Name)" class="text-sm text-red-300 mt-1" />
+            </div>
+
+            <div class="form-group">
+                <InputText id="email" @bind-Value="registerRequest.Email" placeholder=" " />
+                <label for="email">Email</label>
+                <ValidationMessage For="@(() => registerRequest.Email)" class="text-sm text-red-300 mt-1" />
+            </div>
+
+            <div class="form-group">
+                <InputText id="password" type="password" @bind-Value="registerRequest.Password" placeholder=" " />
+                <label for="password">Mật Khẩu</label>
+                <ValidationMessage For="@(() => registerRequest.Password)" class="text-sm text-red-300 mt-1" />
+            </div>
+
+            <button type="submit" class="register-button" disabled="@isSubmitting">
+                @(isSubmitting ? "Đang đăng ký..." : "Đăng Ký")
+            </button>
+        </EditForm>
+
+        <button class="login-button mt-4" @onclick="NavigateToLogin">
+            <i class="fas fa-arrow-left" style="margin-right: 8px;"></i> Quay lại trang đăng nhập
+        </button>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="error-message mt-4">
+                @errorMessage
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private RegisterRequest registerRequest = new RegisterRequest();
+    private string? errorMessage;
+    private bool isSubmitting = false;
+
+    private async Task HandleRegister()
+    {
+        isSubmitting = true;
+        errorMessage = null;
+        StateHasChanged();
+
+        try
+        {
+            var response = await ApiClient.PostAsync<ApiResponse<Member>, RegisterRequest>("/api/member/register", registerRequest);
+
+            if (response == null)
+            {
+                errorMessage = "Không nhận được phản hồi từ máy chủ.";
+                return;
+            }
+
+            if (!response.Success)
+            {
+                errorMessage = response.ErrorMessage;
+                return;
+            }
+
+            MessageState.SetSuccess("Đăng ký thành công! Vui lòng đăng nhập.");
+
+            Navigation.NavigateTo("/login");
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"Lỗi không xác định: {ex.Message}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private void NavigateToLogin()
+    {
+        Navigation.NavigateTo("/login");
+    }
+}

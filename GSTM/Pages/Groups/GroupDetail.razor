@@ -1,0 +1,583 @@
+﻿@page "/groups/{GroupId}"
+@using GSTM.Enums
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Authorization
+@using GSTM.Dtos
+@using GSTM.Pages.Chat
+@using GSTM.Pages.Tasks
+@using GSTM.Pages.Members
+@using GSTM.Requests
+@using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using System.Security.Claims
+@attribute [Authorize]
+@inject IHttpClientFactory HttpClientFactory
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@inject ApiClient ApiClient
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<!-- Tailwind CSS CDN -->
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<!-- Font Awesome CDN -->
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+
+<div class="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 flex">
+    <!-- Sidebar -->
+    <Sidebar Group="group" ActiveTab="activeTab" ActiveTabChanged="SetActiveTab" />
+
+    <!-- Main Content -->
+    <div class="flex-1 ml-64 p-8">
+        @if (isLoading)
+        {
+            <div class="flex justify-center items-center h-48">
+                <div class="animate-spin rounded-full h-12 w-12 border-t-4 border-blue-600"></div>
+                <p class="ml-4 text-gray-600 text-lg">Đang tải...</p>
+            </div>
+        }
+        else if (errorMessage != null)
+        {
+            <div class="bg-red-100 text-red-700 p-4 rounded-xl shadow-md max-w-lg mx-auto">
+                <p>@errorMessage</p>
+            </div>
+        }
+        else
+        {
+            @switch (activeTab)
+            {
+                case Tab.Progress:
+                    <div class="min-h-screen bg-white from-slate-50 via-blue-50 to-indigo-100 p-6">
+                        <div class="max-w-7xl mx-auto space-y-6">
+                            <!-- Stats Overview -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                                <div class="bg-gradient-to-br from-blue-500 to-blue-700 border border-blue-800 shadow-lg hover:shadow-xl transition-all duration-300 rounded-lg p-4">
+                                    <div class="flex flex-row items-center justify-between space-y-0 pb-2">
+                                        <h4 class="text-sm font-medium text-white">Hoàn Thành</h4>
+                                        <i class="fas fa-check-circle h-5 w-5 text-white"></i>
+                                    </div>
+                                    <div class="text-3xl font-bold text-white">@tasksDone</div>
+                                    <p class="text-xs text-blue-200 mt-1">@completionRate% tổng công việc</p>
+                                </div>
+
+                                <div class="bg-gradient-to-br from-emerald-500 to-emerald-700 border border-emerald-800 shadow-lg hover:shadow-xl transition-all duration-300 rounded-lg p-4">
+                                    <div class="flex flex-row items-center justify-between space-y-0 pb-2">
+                                        <h4 class="text-sm font-medium text-white">Đang Làm</h4>
+                                        <i class="fas fa-clock h-5 w-5 text-white"></i>
+                                    </div>
+                                    <div class="text-3xl font-bold text-white">@tasksInProgress</div>
+                                    <p class="text-xs text-emerald-200 mt-1">@(totalTasks > 0 ? Math.Round((tasksInProgress / (double)totalTasks) * 100) : 0)% tổng công việc</p>
+                                </div>
+
+                                <div class="bg-gradient-to-br from-amber-500 to-amber-700 border border-amber-800 shadow-lg hover:shadow-xl transition-all duration-300 rounded-lg p-4">
+                                    <div class="flex flex-row items-center justify-between space-y-0 pb-2">
+                                        <h4 class="text-sm font-medium text-white">Chưa Làm</h4>
+                                        <i class="fas fa-exclamation-circle h-5 w-5 text-white"></i>
+                                    </div>
+                                    <div class="text-3xl font-bold text-white">@tasksToDo</div>
+                                    <p class="text-xs text-amber-200 mt-1">@(totalTasks > 0 ? Math.Round((tasksToDo / (double)totalTasks) * 100) : 0)% tổng công việc</p>
+                                </div>
+
+                                <div class="bg-gradient-to-br from-purple-500 to-purple-700 border border-purple-800 shadow-lg hover:shadow-xl transition-all duration-300 rounded-lg p-4">
+                                    <div class="flex flex-row items-center justify-between space-y-0 pb-2">
+                                        <h4 class="text-sm font-medium text-white">Tổng Cộng</h4>
+                                        <i class="fas fa-bullseye h-5 w-5 text-white"></i>
+                                    </div>
+                                    <div class="text-3xl font-bold text-white">@totalTasks</div>
+                                    <p class="text-xs text-purple-200 mt-1">Công việc trong nhóm</p>
+                                </div>
+                            </div>
+
+                            <!-- Main Progress Section -->
+                            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                <!-- Progress Chart -->
+                                <div class="lg:col-span-2 bg-white/80 border-0 shadow-xl rounded-lg">
+                                    <div class="p-6">
+                                        <h3 class="flex items-center gap-2 text-xl font-bold text-gray-900">
+                                            <i class="fas fa-chart-pie text-indigo-600"></i> Biểu Đồ Tiến Độ
+                                        </h3>
+                                    </div>
+                                    <div class="p-6 space-y-6">
+                                        <!-- Circular Progress (SVG-based like Next.js) -->
+                                        <div class="flex items-center justify-center">
+                                            <div class="relative w-64 h-64">
+                                                <svg class="w-64 h-64 transform -rotate-90" viewBox="0 0 100 100">
+                                                    <!-- Background circle -->
+                                                    <circle cx="50" cy="50" r="40" stroke="#e5e7eb" stroke-width="8" fill="none" />
+                                                    <!-- Progress circle with gradient -->
+                                                    <circle cx="50"
+                                                            cy="50"
+                                                            r="40"
+                                                            stroke="url(#progressGradient)"
+                                                            stroke-width="8"
+                                                            fill="none"
+                                                            stroke-linecap="round"
+                                                            stroke-dasharray="@($"{completionRate * 2.51} 251")"
+                                                            class="transition-all duration-1000 ease-out" />
+                                                    <defs>
+                                                        <linearGradient id="progressGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                                                            <stop offset="0%" stop-color="#3b82f6" />
+                                                            <stop offset="100%" stop-color="#8b5cf6" />
+                                                        </linearGradient>
+                                                    </defs>
+                                                </svg>
+                                                <div class="absolute inset-0 flex items-center justify-center">
+                                                    <div class="text-center">
+                                                        <div class="text-4xl font-bold text-gray-800">@completionRate%</div>
+                                                        <div class="text-sm text-gray-600">Hoàn thành</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Progress Bars (kept as is) -->
+                                        <div class="space-y-4">
+                                            <div class="space-y-2">
+                                                <div class="flex justify-between items-center">
+                                                    <span class="text-sm font-medium text-green-700">Hoàn thành</span>
+                                                    <span class="text-sm text-green-600">@tasksDone/@totalTasks</span>
+                                                </div>
+                                                <div class="w-full bg-green-100 rounded-full h-3">
+                                                    <div class="bg-gradient-to-r from-green-500 to-emerald-500 h-3 rounded-full transition-all duration-500" style="width: @completionRate%"></div>
+                                                </div>
+                                            </div>
+
+                                            <div class="space-y-2">
+                                                <div class="flex justify-between items-center">
+                                                    <span class="text-sm font-medium text-blue-700">Đang thực hiện</span>
+                                                    <span class="text-sm text-blue-600">@tasksInProgress/@totalTasks</span>
+                                                </div>
+                                                <div class="w-full bg-blue-100 rounded-full h-3">
+                                                    <div class="bg-gradient-to-r from-blue-500 to-cyan-500 h-3 rounded-full transition-all duration-500" style="width: @(totalTasks > 0 ? Math.Round((tasksInProgress / (double)totalTasks) * 100) : 0)%"></div>
+                                                </div>
+                                            </div>
+
+                                            <div class="space-y-2">
+                                                <div class="flex justify-between items-center">
+                                                    <span class="text-sm font-medium text-amber-700">Chưa bắt đầu</span>
+                                                    <span class="text-sm text-amber-600">@tasksToDo/@totalTasks</span>
+                                                </div>
+                                                <div class="w-full bg-amber-100 rounded-full h-3">
+                                                    <div class="bg-gradient-to-r from-amber-500 to-yellow-500 h-3 rounded-full transition-all duration-500" style="width: @(totalTasks > 0 ? Math.Round((tasksToDo / (double)totalTasks) * 100) : 0)%"></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Side Info -->
+                                <div class="space-y-6">
+                                    <!-- Team Info -->
+                                    <div class="bg-gradient-to-br from-blue-500 to-blue-700 border border-blue-800 rounded-lg p-4 shadow-lg hover:shadow-xl transition-all duration-300">
+                                        <div class="p-4">
+                                            <h4 class="flex items-center gap-2 text-white font-bold">
+                                                <i class="fas fa-users h-5 w-5"></i> Thông Tin Nhóm
+                                            </h4>
+                                        </div>
+                                        <div class="p-4 space-y-4">
+                                            <div class="flex justify-between items-center">
+                                                <span class="text-sm text-blue-200">Thành viên:</span>
+                                                <div class="bg-blue-600 text-white text-sm font-medium px-2 py-1 rounded">
+                                                    @pagedMembers?.TotalRecords người
+                                                </div>
+                                            </div>
+                                            <div class="flex justify-between items-center">
+                                                <span class="text-sm text-blue-200">Tiến độ chung:</span>
+                                                <div class="@(progressRate >= 80 ? "bg-green-100 text-green-800" : progressRate >= 50 ? "bg-yellow-100 text-yellow-800" : "bg-red-100 text-red-800") text-sm font-medium px-2 py-1 rounded">
+                                                    @progressRate%
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Performance Indicator -->
+                                    @{
+                                        string bgClass = completionRate >= 80
+                                        ? "from-emerald-500 to-emerald-700 border-emerald-800 text-white"
+                                        : completionRate >= 60
+                                        ? "from-cyan-500 to-cyan-700 border-cyan-800 text-white"
+                                        : completionRate >= 40
+                                        ? "from-amber-500 to-amber-700 border-amber-800 text-white"
+                                        : "from-rose-500 to-rose-700 border-rose-800 text-white";
+                                    }
+
+                                    <div class="bg-gradient-to-br rounded-lg p-4 shadow-lg hover:shadow-xl transition-all duration-300 @bgClass">
+                                        <div class="p-4">
+                                            <h4 class="flex items-center gap-2 font-bold">
+                                                <i class="fas fa-chart-line h-5 w-5"></i> Hiệu Suất
+                                            </h4>
+                                        </div>
+                                        <div class="p-4 text-center space-y-2">
+                                            <div class="text-3xl font-bold">
+                                                @(completionRate >= 80 ? "Xuất sắc" : completionRate >= 60 ? "Tốt" : completionRate >= 40 ? "Trung bình" : "Cần cải thiện")
+                                            </div>
+                                            <div class="text-sm">Dựa trên tiến độ hiện tại</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Task Distribution -->
+                            <div class="bg-white/80 border-0 shadow-xl rounded-lg">
+                                <div class="p-6">
+                                    <h3 class="text-xl font-bold text-gray-900">Phân Bổ Công Việc</h3>
+                                </div>
+                                <div class="p-6">
+                                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                        <div class="text-center p-6 bg-gradient-to-br from-blue-500 to-blue-700 rounded-xl border border-blue-800 shadow-lg hover:shadow-xl transition-all duration-300">
+                                            <i class="fas fa-check-circle h-12 w-12 text-white mx-auto mb-3"></i>
+                                            <div class="text-2xl font-bold text-white mb-1">@tasksDone</div>
+                                            <div class="text-sm text-blue-200">Công việc hoàn thành</div>
+                                        </div>
+
+                                        <div class="text-center p-6 bg-gradient-to-br from-emerald-500 to-emerald-700 rounded-xl border border-emerald-800 shadow-lg hover:shadow-xl transition-all duration-300">
+                                            <i class="fas fa-clock h-12 w-12 text-white mx-auto mb-3"></i>
+                                            <div class="text-2xl font-bold text-white mb-1">@tasksInProgress</div>
+                                            <div class="text-sm text-emerald-200">Công việc đang thực hiện</div>
+                                        </div>
+
+                                        <div class="text-center p-6 bg-gradient-to-br from-amber-500 to-amber-700 rounded-xl border border-amber-800 shadow-lg hover:shadow-xl transition-all duration-300">
+                                            <i class="fas fa-exclamation-circle h-12 w-12 text-white mx-auto mb-3"></i>
+                                            <div class="text-2xl font-bold text-white mb-1">@tasksToDo</div>
+                                            <div class="text-sm text-amber-200">Công việc chưa bắt đầu</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    break;
+                case Tab.Members:
+                    <MemberManagement GroupId="@GroupId" IsLeader="isLeader" CurrentUserEmail="@currentUserEmail" PagedMembers="pagedMembers" OnStartChat="StartChat" OnMembersChanged="@OnMembersChanged" />
+                    break;
+                case Tab.Tasks:
+                    <TaskManagement GroupId="@GroupId" IsLeader="isLeader" CurrentMemberId="@currentMemberId" Members="pagedMembers?.Items" OnTasksChanged="HandleTasksChanged" />
+                    break;
+                case Tab.Chat:
+                    <GroupChat GroupId="@GroupId" />
+                    break;
+            }
+        }
+
+        <!-- Private Chat Modal -->
+        @if (showPrivateChatModal && selectedChatMember != null)
+        {
+            <div class="fixed bottom-4 right-4 w-96 bg-white rounded-xl shadow-2xl z-50 flex flex-col animate-fade-in">
+                <div class="flex items-center justify-between p-4 border-b">
+                    <div class="flex items-center gap-3">
+                        <img src="@(!string.IsNullOrEmpty(selectedChatMember.Image)
+                                                                                                       ? selectedChatMember.Image
+                                                                                                       : $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(selectedChatMember.Name)}&background=random")"
+                         alt="Avatar" class="w-10 h-10 rounded-full" />
+                    <h3 class="text-lg font-semibold text-gray-900">@selectedChatMember.Name</h3>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button class="text-blue-500 hover:text-blue-700" title="Gọi video" @onclick="() => OpenVideoCall(selectedChatMember.MemberId)">
+                        <i class="fas fa-video text-xl"></i>
+                    </button>
+                    <button @onclick="ClosePrivateChatModal" class="text-gray-400 hover:text-gray-600" title="Đóng">
+                        <i class="fas fa-times text-xl"></i>
+                    </button>
+                </div>
+            </div>
+            <PrivateChat ReceiverId="@selectedChatMember.MemberId" />
+            <div id="video-call-container" style="display:none; height: 500px;" class="p-4 border-t">
+            </div>
+        </div>
+                }
+    </div>
+</div>
+
+<script src='https://meet.jit.si/external_api.js'></script>
+<script>
+    function openVideoCall(memberId) {
+        const roomName = "GroupStudy_" + memberId;
+        const url = `https://meet.jit.si/${roomName}`;
+        window.open(url, '_blank', 'width=900,height=600');
+    }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+    .animate-fade-in {
+        animation: fade-in 0.3s ease-in;
+    }
+
+    @@keyframes fade-in {
+        0% {
+            opacity: 0;
+        }
+
+        100% {
+            opacity: 1;
+        }
+    }
+
+    .line-clamp-2 {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+</style>
+
+@code {
+    [Parameter]
+    public string GroupId { get; set; }
+
+    private GroupDto? group;
+    private PagedResult<MemberDto>? pagedMembers;
+    private List<TaskDto>? tasks;
+    private string? errorMessage;
+    private bool isLoading = true;
+    private bool isLeader;
+    private Tab activeTab = Tab.Progress;
+    private bool needsChartUpdate = false;
+    private string? currentUserEmail;
+    private string? currentMemberId;
+    private bool showPrivateChatModal;
+    private MemberDto? selectedChatMember;
+    private bool isInitialized = false;
+    private int currentPage = 1;
+    private int pageSize = 6;
+
+    // Calculated properties for Progress tab
+    private int totalTasks => tasks?.Count ?? 0;
+    private int tasksToDo => tasks?.Count(t => t.Status == AppTaskStatus.ToDo) ?? 0;
+    private int tasksInProgress => tasks?.Count(t => t.Status == AppTaskStatus.InProgress) ?? 0;
+    private int tasksDone => tasks?.Count(t => t.Status == AppTaskStatus.Done) ?? 0;
+    private int completionRate => totalTasks > 0 ? Convert.ToInt32(Math.Round((tasksDone / (double)totalTasks) * 100)) : 0;
+    private int progressRate => totalTasks > 0 ? Convert.ToInt32(Math.Round(((tasksDone + tasksInProgress) / (double)totalTasks) * 100)) : 0;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !isInitialized)
+        {
+            isInitialized = true;
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+            currentUserEmail = authState.User.FindFirst(ClaimTypes.Name)?.Value;
+            currentMemberId = authState.User.FindFirst("memberId")?.Value;
+            await LoadGroupData();
+            await LoadMembers();
+            await LoadTasks();
+            isLoading = false;
+            needsChartUpdate = (activeTab == Tab.Progress);
+            if (needsChartUpdate)
+            {
+                await UpdateProgressChart();
+            }
+            StateHasChanged();
+        }
+        else if (needsChartUpdate && activeTab == Tab.Progress)
+        {
+            await UpdateProgressChart();
+            needsChartUpdate = false;
+        }
+    }
+
+    private async Task UpdateProgressChart()
+    {
+        if (tasks == null || activeTab != Tab.Progress) return;
+        await JSRuntime.InvokeVoidAsync("updateProgressChart", completionRate);
+    }
+
+    private async Task SetActiveTab(Tab tab)
+    {
+        activeTab = tab;
+        if (tab == Tab.Progress)
+        {
+            await LoadTasks();
+            needsChartUpdate = true;
+        }
+        StateHasChanged();
+    }
+
+    private async Task LoadGroupData()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated == true)
+            {
+                var response = await ApiClient.GetFromJsonAsync<List<GroupDto>>($"api/group/member/{user.FindFirst("memberId")?.Value}/detail");
+                if (response != null)
+                {
+                    var groups = response;
+                    group = groups?.FirstOrDefault(g => g.GroupId == GroupId);
+                    if (group == null)
+                    {
+                        errorMessage = "Nhóm không tồn tại.";
+                    }
+                    else
+                    {
+                        isLeader = group.Role == "Leader";
+                    }
+                }
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"GroupDetail: Error loading group: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+
+    private async Task LoadMembers()
+    {
+        try
+        {
+            var response = await ApiClient.GetFromJsonAsync<PagedResult<MemberDto>>($"api/group/{GroupId}/members?pageNumber={currentPage}&pageSize={pageSize}");
+            if (response != null)
+            {
+                pagedMembers = response;
+            }
+            else
+            {
+                pagedMembers = new PagedResult<MemberDto>
+                {
+                    Items = new List<MemberDto>(),
+                    TotalRecords = 0,
+                    PageNumber = 1,
+                    PageSize = pageSize
+                };
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"GroupDetail: Error loading member: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+
+    private async Task LoadTasks()
+    {
+        try
+        {
+            var response = await ApiClient.GetFromJsonAsync<List<TaskDto>>($"api/task/group/{GroupId}");
+            if (response != null)
+            {
+                tasks = response;
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"GroupDetail: Error loading task: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+
+    private async Task HandleTasksChanged()
+    {
+        await LoadTasks();
+        if (activeTab == Tab.Progress)
+        {
+            needsChartUpdate = true;
+        }
+        StateHasChanged();
+    }
+
+    private async Task StartChat(MemberDto member)
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (!authState.User.Identity.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+        selectedChatMember = member;
+        showPrivateChatModal = true;
+        StateHasChanged();
+    }
+
+    private void ClosePrivateChatModal()
+    {
+        showPrivateChatModal = false;
+        selectedChatMember = null;
+        StateHasChanged();
+    }
+
+    private async Task OnMembersChanged(int newPage)
+    {
+        currentPage = newPage;
+        await LoadMembers();
+        StateHasChanged();
+    }
+
+    private async Task OpenVideoCall(string memberId)
+    {
+        await JSRuntime.InvokeVoidAsync("openVideoCall", memberId);
+    }
+
+    private int CalculateDaysRemaining(DateTime? deadline)
+    {
+        if (deadline == null) return 0;
+        var today = DateTime.Now;
+        var days = (deadline.Value.Date - today.Date).Days;
+        return days > 0 ? days : 0;
+    }
+}
+
+<script>
+    window.updateProgressChart = (completionRate) => {
+        const svg = document.querySelector('#progressChart svg');
+        if (!svg) return;
+
+        // Cập nhật stroke-dasharray cho progress circle
+        const progressCircle = svg.querySelector('circle:nth-child(2)');
+        if (progressCircle) {
+            progressCircle.setAttribute('stroke-dasharray', `${completionRate * 2.51} 251`);
+        }
+
+        // Cập nhật text ở giữa
+        const textElement = svg.nextElementSibling.querySelector('.text-4xl');
+        if (textElement) {
+            textElement.textContent = `${completionRate}%`;
+        }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const canvas = document.getElementById('progressChart');
+        if (canvas) {
+            const initialSvg = `
+                <svg class="w-64 h-64 transform -rotate-90" viewBox="0 0 100 100">
+                    <circle cx="50" cy="50" r="40" stroke="#e5e7eb" stroke-width="8" fill="none" />
+                    <circle cx="50" cy="50" r="40" stroke="url(#progressGradient)" stroke-width="8" fill="none" stroke-linecap="round" stroke-dasharray="0 251" class="transition-all duration-1000 ease-out" />
+                    <defs>
+                        <linearGradient id="progressGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stop-color="#3b82f6" />
+                            <stop offset="100%" stop-color="#8b5cf6" />
+                        </linearGradient>
+                    </defs>
+                </svg>
+                <div class="absolute inset-0 flex items-center justify-center">
+                    <div class="text-center">
+                        <div class="text-4xl font-bold text-gray-800">0%</div>
+                        <div class="text-sm text-gray-600">Hoàn thành</div>
+                    </div>
+                </div>
+            `;
+            canvas.innerHTML = initialSvg;
+        }
+    });
+</script>

@@ -1,0 +1,94 @@
+﻿@using GSTM.Dtos
+@using GSTM.Response
+@using GSTM.Pages.Shared
+@using GSTM.Services
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.SignalR.Client
+@inherits LayoutComponentBase
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject ProtectedLocalStorage localStorage
+@inject NotificationService NotificationService
+@inject SignalRService SignalRService
+@inject ApiClient ApiClient
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<div class="min-h-screen bg-white">
+    @*gray-100*@
+    <NavMenu />
+    <main class="pt-10">
+        @Body
+    </main>
+</div>
+
+@code {
+    private HubConnection hubConnection;
+    private List<string> notifications = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState.User;
+
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            await InitializeSignalR();
+        }
+    }
+
+    private async Task InitializeSignalR()
+    {
+        try
+        {
+            await SignalRService.InitializeAsync();
+            var hubConnection = SignalRService.GetHubConnection();
+
+            // Lấy danh sách nhóm của người dùng và tham gia
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var memberId = authState.User.FindFirst("memberId")?.Value;
+            if (!string.IsNullOrEmpty(memberId))
+            {
+                try
+                {
+                    var groupsResponse = await ApiClient.GetFromJsonAsync<List<GroupDto>>($"api/member/{memberId}/groups");
+                    if (groupsResponse != null && groupsResponse.Any())
+                    {
+                        foreach (var group in groupsResponse)
+                        {
+                            await hubConnection.InvokeAsync("JoinGroup", group.GroupId);
+                            Console.WriteLine($"[MainLayout] Joined group: {group.GroupId} for user: {memberId}");
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[MainLayout] No groups found for user: {memberId}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[MainLayout] Failed to load groups for user {memberId}: {ex.Message}, StackTrace: {ex.StackTrace}");
+                }
+            }
+            else
+            {
+                Console.WriteLine("[MainLayout] MemberId not found in claims");
+            }
+
+            Console.WriteLine("MainLayout: SignalR connection initialized via SignalRService.");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"MainLayout: SignalR connection failed: {ex.Message}");
+            Navigation.NavigateTo("/login");
+        }
+    }
+}

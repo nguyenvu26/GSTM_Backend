@@ -1,0 +1,210 @@
+﻿@page "/"
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Authorization
+@using GSTM.Dtos
+@using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.JSInterop
+@using System.Security.Claims
+@attribute [Authorize]
+@inject IHttpClientFactory HttpClientFactory
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject MessageStateService MessageState
+
+<div class="min-h-screen bg-gray-100">
+    <!-- Hero Section   -->
+    <section class="bg-gradient-to-r from-blue-600 to-indigo-600 text-white py-16" style="
+    margin-top: 25px;
+    margin-left: 100px;
+    margin-right: 100px;
+">
+        <div class="container mx-auto px-4 text-center">
+            <h1 class="text-4xl md:text-5xl font-bold mb-4 animate-fade-in">Chào mừng đến với Group Study</h1>
+            <p class="text-lg md:text-xl mb-8 max-w-2xl mx-auto">Quản lý nhóm học tập, theo dõi nhiệm vụ, và giao tiếp dễ dàng trong một nền tảng duy nhất!</p>
+            <div class="flex justify-center gap-4">
+                <a href="/groups" class="bg-white text-blue-600 px-6 py-3 rounded-lg font-semibold hover:bg-blue-100 transition duration-300">Quản lý nhóm</a>
+                <a href="/profile" class="bg-transparent border-2 border-white text-white px-6 py-3 rounded-lg font-semibold hover:bg-white hover:text-blue-600 transition duration-300">Xem hồ sơ</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Features Section -->
+    <section class="py-16">
+        <div class="container mx-auto px-4">
+            <h2 class="text-3xl font-bold text-center mb-12">Tại sao chọn Group Study?</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                <div class="bg-white p-6 rounded-lg shadow-lg hover:shadow-xl transition duration-300">
+                    <div class="text-blue-600 text-4xl mb-4"><i class="fas fa-users"></i></div>
+                    <h3 class="text-xl font-semibold mb-2">Quản lý nhóm</h3>
+                    <p class="text-gray-600">Tạo và quản lý các nhóm học tập, phân vai trò, và theo dõi tiến độ.</p>
+                </div>
+                <div class="bg-white p-6 rounded-lg shadow-lg hover:shadow-xl transition duration-300">
+                    <div class="text-blue-600 text-4xl mb-4"><i class="fas fa-tasks"></i></div>
+                    <h3 class="text-xl font-semibold mb-2">Theo dõi nhiệm vụ</h3>
+                    <p class="text-gray-600">Giao nhiệm vụ, đặt hạn chót, và nhận thông báo kịp thời.</p>
+                </div>
+                <div class="bg-white p-6 rounded-lg shadow-lg hover:shadow-xl transition duration-300">
+                    <div class="text-blue-600 text-4xl mb-4"><i class="fas fa-comments"></i></div>
+                    <h3 class="text-xl font-semibold mb-2">Giao tiếp dễ dàng</h3>
+                    <p class="text-gray-600">Chat thời gian thực với nhóm qua SignalR, không bỏ lỡ thông tin.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Recent Notifications Section -->
+    @if (notifications != null && notifications.Any())
+    {
+        <section class="py-16 bg-gray-50">
+            <div class="container mx-auto px-4">
+                <h2 class="text-3xl font-bold text-center mb-12">Thông báo gần đây</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    @foreach (var notification in notifications.Take(4))
+                    {
+                        <div class="bg-white p-6 rounded-lg shadow-md hover:shadow-lg transition duration-300">
+                            <h3 class="text-lg font-semibold mb-2">@notification.Content</h3>
+                            <p class="text-gray-500 text-sm">Thời gian: @notification.CreatedAt.ToString("dd/MM/yyyy HH:mm")</p>
+                            <span class="inline-block mt-2 px-3 py-1 text-sm font-medium rounded-full @(notification.IsRead ? "bg-green-100 text-green-600" : "bg-red-100 text-red-600")">
+                                @(notification.IsRead ? "Đã đọc" : "Chưa đọc")
+                            </span>
+                        </div>
+                    }
+                </div>
+                <div class="text-center mt-8">
+                    <a href="/notifications" class="text-blue-600 font-semibold hover:underline">Xem tất cả thông báo</a>
+                </div>
+            </div>
+        </section>
+    }
+</div>
+
+@if (!string.IsNullOrEmpty(MessageState.SuccessMessage))
+{
+    <div class="fixed bottom-5 right-5 z-50 bg-[#D1FAE5] border border-[#10B981] text-[#065F46] px-6 py-4 rounded shadow-md flex items-center space-x-2 animate-fade-in-out">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-[#10B981]" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.707a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+        </svg>
+        <span>@MessageState.SuccessMessage</span>
+    </div>
+}
+<style>
+    @@keyframes fade-in-out {
+        0%
+
+    {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+
+    10% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+
+    90% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+
+    }
+
+    .animate-fade-in-out {
+        animation: fade-in-out 5s ease-in-out forwards;
+    }
+</style>
+@code {
+    private List<NotificationDto> notifications;
+    private string? errorMessage;
+    private bool isLoading = true;
+    private bool isInitialized = false;
+
+    protected override void OnInitialized()
+    {
+        if (!string.IsNullOrEmpty(MessageState.SuccessMessage))
+        {
+            Task.Run(async () =>
+            {
+                await Task.Delay(5000);
+                await InvokeAsync(() =>
+                {
+                    MessageState.Clear();
+                    StateHasChanged();
+                });
+            });
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !isInitialized)
+        {
+            isInitialized = true;
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            //await LoadNotifications();
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadNotifications()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                errorMessage = "Người dùng chưa đăng nhập.";
+                Console.WriteLine("Index: User not authenticated in LoadNotifications, navigating to login.");
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            var userId = user.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? user.FindFirst("sub")?.Value;
+            var httpClient = HttpClientFactory.CreateClient("GSTM_API");
+            var response = await httpClient.GetAsync($"api/notifications/{userId}");
+            var content = await response.Content.ReadAsStringAsync();
+            Console.WriteLine($"LoadNotifications Response: Status={response.StatusCode}, Content={content.Substring(0, Math.Min(content.Length, 100))}...");
+
+            if (response.IsSuccessStatusCode)
+            {
+                notifications = await response.Content.ReadFromJsonAsync<List<NotificationDto>>();
+                if (notifications == null)
+                {
+                    errorMessage = "Không thể tải thông báo.";
+                    Console.WriteLine("Index: Notifications loaded as null.");
+                }
+                else
+                {
+                    Console.WriteLine($"Index: Loaded {notifications.Count} notifications.");
+                }
+            }
+            else
+            {
+                errorMessage = $"Lỗi tải thông báo: {response.StatusCode}, Nội dung: {content}";
+                Console.WriteLine($"Index: Failed to load notifications: {response.StatusCode}, Content: {content}");
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                {
+                    Navigation.NavigateTo("/login");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Lỗi khi tải thông báo: {ex.Message}";
+            Console.WriteLine($"Index: Error loading notifications: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+    }
+}

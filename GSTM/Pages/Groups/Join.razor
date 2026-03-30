@@ -1,0 +1,129 @@
+﻿@page "/join/{link}"
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject ApiClient ApiClient
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+
+<div class="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 py-12 px-4 flex items-center justify-center">
+    <div class="container mx-auto">
+        @if (isLoading)
+        {
+            <div class="flex justify-center items-center h-48">
+                <div class="animate-spin rounded-full h-12 w-12 border-t-4 border-blue-600"></div>
+                <p class="ml-4 text-gray-600 text-lg">Đang xử lý...</p>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="text-center bg-white p-8 rounded-xl shadow-lg max-w-md mx-auto">
+                <p class="text-red-600 text-lg mb-4">@errorMessage</p>
+                <button @onclick="@(() => Navigation.NavigateTo("/groups"))" class="bg-blue-600 text-white px-6 py-3 rounded-full font-semibold hover:bg-blue-700 transition duration-300">Quay lại</button>
+            </div>
+        }
+        else if (isSuccess)
+        {
+            <div class="text-center bg-white p-8 rounded-xl shadow-lg max-w-md mx-auto">
+                <p class="text-green-600 text-lg mb-4">Tham gia nhóm thành công!</p>
+                <button @onclick="@(() => Navigation.NavigateTo("/groups"))" class="bg-blue-600 text-white px-6 py-3 rounded-full font-semibold hover:bg-blue-700 transition duration-300">Xem các nhóm</button>
+            </div>
+        }
+
+        <!-- Modal xác nhận -->
+        @if (showConfirmModal)
+        {
+            <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fade-in">
+                <div class="bg-white p-6 rounded-xl shadow-2xl max-w-md w-full mx-4 relative">
+                    <button @onclick="RejectJoin" class="absolute top-2 right-2 text-gray-500 hover:text-gray-700">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <h3 class="text-xl font-bold text-gray-900 mb-4">Xác nhận tham gia nhóm</h3>
+                    <p class="text-gray-600 mb-6">Bạn có muốn tham gia nhóm này không?</p>
+                    <div class="flex gap-3">
+                        <button @onclick="ConfirmJoin" class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-md font-medium hover:bg-blue-700 transition duration-300">Chấp nhận</button>
+                        <button @onclick="RejectJoin" class="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-md font-medium hover:bg-gray-400 transition duration-300">Từ chối</button>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+<style>
+    /* Hiệu ứng fade-in cho modal */
+    @@keyframes fade-in {
+        0% { opacity: 0; }
+        100% { opacity: 1; }
+    }
+
+    .animate-fade-in {
+        animation: fade-in 0.3s ease-in;
+    }
+</style>
+
+@code {
+    [Parameter]
+    public string link { get; set; } = string.Empty;
+
+    private bool isLoading;
+    private bool showConfirmModal;
+    private string? errorMessage;
+    private bool isSuccess;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = authState?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            showConfirmModal = true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Lỗi: {ex.Message}";
+            showConfirmModal = false;
+        }
+        StateHasChanged();
+    }
+
+    private async Task ConfirmJoin()
+    {
+        isLoading = true;
+        showConfirmModal = false;
+
+        try
+        {
+            var response = await ApiClient.PostAsync<bool, object>($"api/group/join-by-link/{link}", null);
+            if (response)
+            {
+                isSuccess = true;
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Lỗi: {ex.Message}";
+        }
+        isLoading = false;
+        StateHasChanged();
+    }
+
+    private void RejectJoin()
+    {
+        Navigation.NavigateTo("/");
+    }
+}

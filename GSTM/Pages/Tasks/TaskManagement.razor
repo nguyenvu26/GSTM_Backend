@@ -1,0 +1,3187 @@
+﻿@using GSTM.Dtos
+@using GSTM.Models
+@using GSTM.Requests
+@using GSTM.Enums
+@using GSTM.Response
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Authorization
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Web
+@inject IJSRuntime JSRuntime
+@using Microsoft.JSInterop
+@inject ApiClient ApiClient
+@inject AuthenticationStateProvider AuthStateProvider
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<div>
+    <!-- Button toggle filter -->
+    <div class="mb-2">
+        <button @onclick="ToggleFilter"
+                class="w-8 h-8 rounded-full bg-gray-300 text-gray-700 hover:bg-gray-400 flex items-center justify-center transition duration-200 shadow-sm">
+            <i class="fas @(isFilterVisible ? "fa-chevron-up" : "fa-chevron-down") text-xs"></i>
+        </button>
+
+    </div>
+
+    @if (isFilterVisible)
+{
+    <div class="mb-4 bg-white/95 rounded-2xl shadow-lg p-6 border border-gray-100 transition-all duration-300 ease-in-out">
+        <EditForm Model="filterRequest" OnValidSubmit="ApplyFilterAsync" FormName="taskFilter" class="space-y-4">
+            <DataAnnotationsValidator />
+            <div class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                <div class="md:col-span-2">
+                    <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                        <i class="fas fa-signature text-gray-700"></i> Tên Task
+                    </label>
+                    <InputText @bind-Value="filterRequest.TaskName"
+                               class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                               placeholder="Nhập tên task..." />
+                </div>
+
+                <div class="md:col-span-1">
+                    <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                        <i class="fas fa-info text-gray-700"></i> Trạng thái
+                    </label>
+                    <InputSelect @bind-Value="filterRequest.Status"
+                                 class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                        <option value="">Tất cả</option>
+                        <option value="@AppTaskStatus.ToDo">Chưa làm</option>
+                        <option value="@AppTaskStatus.InProgress">Đang làm</option>
+                        <option value="@AppTaskStatus.Done">Hoàn thành</option>
+                    </InputSelect>
+                </div>
+
+                <div class="md:col-span-1">
+                    <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                        <i class="fas fa-user text-gray-700"></i> Người được giao
+                    </label>
+                    <InputSelect @bind-Value="filterRequest.MemberName"
+                                 class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                        <option value="">Tất cả</option>
+                        @foreach (var member in Members ?? new List<MemberDto>())
+                        {
+                            <option value="@member.Name">@member.Name</option>
+                        }
+                    </InputSelect>
+                </div>
+
+                <div class="md:col-span-1 flex gap-3">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-3 py-2 rounded-lg font-semibold hover:bg-blue-700 transition-all duration-200 flex items-center justify-center gap-2 text-sm @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-search"></i> @(isSubmitting ? "Đang xử lý..." : "Áp dụng")
+                    </button>
+                    <button type="button" @onclick="ResetFilterAsync"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-gray-200 text-gray-700 px-3 py-2 rounded-lg font-semibold hover:bg-gray-300 transition-all duration-200 flex items-center justify-center gap-2 text-sm @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-undo"></i> Đặt lại
+                    </button>
+                </div>
+            </div>
+        </EditForm>
+    </div>
+}
+
+    @if (IsLeader)
+    {
+        <button @onclick="ShowCreateTaskModal" class="fixed bottom-6 right-2 bg-blue-600 text-white w-14 h-14 rounded-full shadow-lg hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300 transition-all duration-200 flex items-center justify-center z-50">
+            <i class="fas fa-plus text-2xl"></i>
+        </button>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="bg-red-100 text-red-700 p-4 rounded-xl shadow-md mb-4">
+            <p>@errorMessage</p>
+        </div>
+    }
+
+    <!-- Enhanced Task Table -->
+    <div class="w-full overflow-hidden z-[5]">
+        <div class="backdrop-blur-lg bg-white/95 rounded-2xl shadow-2xl border border-white/20 overflow-hidden">
+            @if (isLoading)
+            {
+                <!-- Loading State -->
+                <div class="flex justify-center items-center py-20">
+                    <div class="relative">
+                        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-blue-600"></div>
+                        <div class="absolute inset-0 animate-ping rounded-full h-16 w-16 border-2 border-blue-300 opacity-20"></div>
+                    </div>
+                </div>
+            }
+            else if (pagedResult == null || !pagedResult.Items.Any())
+            {
+                <!-- Empty State -->
+                <div class="text-center py-16 px-8">
+                    <div class="w-24 h-24 mx-auto mb-6 bg-gradient-to-br from-blue-100 to-indigo-100 rounded-full flex items-center justify-center">
+                        <i class="fas fa-tasks text-3xl text-blue-500"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-gray-900 mb-2">Chưa có task nào</h3>
+                </div>
+            }
+            else
+            {
+                <!-- Table Header -->
+                <div class="bg-gradient-to-r from-slate-900 via-purple-900 to-slate-900 overflow-hidden">
+                    <div class="absolute inset-0 bg-gradient-to-r from-blue-600/20 via-purple-600/20 to-indigo-600/20 animate-pulse"></div>
+                    <div class="relative backdrop-blur-sm">
+                        <div class="grid grid-cols-[3fr_2fr_3fr_3fr_2fr_2.5fr] gap-4 px-8 py-6">
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <div class="w-3 h-3 bg-blue-400 rounded-full animate-pulse"></div>
+                                <span class="text-sm uppercase">Tiêu đề</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <i class="fas fa-layer-group text-blue-400 text-sm"></i>
+                                <span class="text-sm uppercase">Loại</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <i class="fas fa-user text-blue-400 text-sm"></i>
+                                <span class="text-sm uppercase">Người được giao</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <i class="fas fa-user-shield text-blue-400 text-sm"></i>
+                                <span class="text-sm uppercase">Người duyệt</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <i class="fas fa-calendar-alt text-blue-400 text-sm"></i>
+                                <span class="text-sm uppercase">Hạn chót</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-white font-semibold tracking-wide">
+                                <i class="fas fa-clock text-blue-400 text-sm"></i>
+                                <span class="text-sm uppercase">Trạng thái</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Table Body -->
+                <div class="bg-white/90 backdrop-blur-sm divide-y divide-gray-100/50">
+                @foreach (var task in pagedResult.Items)
+                {
+                    var index = pagedResult.Items.IndexOf(task);
+
+                    <div class="relative">
+                        <!-- Task Row -->
+                        <div @onclick="() => ShowTaskDetail(task)"
+                             class="grid grid-cols-[3fr_2fr_3fr_3fr_2fr_2.5fr] gap-4 px-8 py-6 cursor-pointer transition-all duration-300 ease-out
+                                    hover:bg-gradient-to-r hover:from-blue-50/80 hover:via-indigo-50/60 hover:to-purple-50/80
+                                    hover:shadow-lg hover:scale-[1.02] hover:border-blue-200/50
+                                    group relative overflow-hidden animate-fade-in-up
+                                    @(index % 2 == 1 ? "bg-gray-50/30" : "bg-white/50")"
+                             style="animation-delay: @($"{index * 100}ms")">
+                            <!-- Floating Action Buttons -->
+                            @if (task.Subtasks?.Count > 0 || IsLeader || task.AssignedMemberId == CurrentMemberId)
+                            {
+                                <div class="absolute bottom-0 left-4 transform -translate-y-1/2 flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
+                                    @if (task.Subtasks?.Count > 0)
+                                    {
+                                        <button type="button"
+                                                @onclick:stopPropagation
+                                                @onclick="() => ToggleSubtask(index)"
+                                                class="text-xs bg-indigo-600 text-white px-3 py-1 rounded-full hover:bg-indigo-700 shadow-md flex items-center gap-1">
+                                            <i class="fas @(VisibleSubtaskIndex == index ? "fa-chevron-up" : "fa-chevron-down")"></i>
+                                            @(VisibleSubtaskIndex == index ? "Ẩn subtasks" : $"Xem subtasks ({task.Subtasks.Count})")
+                                        </button>
+                                    }
+                                    @if ((IsLeader || task.AssignedMemberId == CurrentMemberId) && task.IsContainer)
+                                    {
+                                        <button type="button"
+                                                @onclick:stopPropagation
+                                                @onclick="() => ShowCreateSubtaskModal(task)"
+                                                class="text-xs bg-blue-600 text-white px-3 py-1 rounded-full hover:bg-blue-700 shadow-md flex items-center gap-1">
+                                            <i class="fas fa-plus"></i>
+                                            Tạo Subtask
+                                        </button>
+                                    }
+                                </div>
+                            }
+                            <!-- Title -->
+                            <div class="relative z-0 flex items-center space-x-2">
+                                @if (task.IsContainer)
+                                {
+                                    <span class="w-2 h-2 bg-blue-500 rounded-full flex-shrink-0 mb-2.5"></span>
+                                }
+                                <div class="flex-1 min-w-0">
+                                    <p class="font-semibold text-gray-900 group-hover:text-blue-900 transition-colors duration-200 line-clamp-2 text-base">
+                                        @task.Title
+                                    </p>
+                                    @if (task.IsContainer && task.IsDocumentRequired && TaskAttachments == null)
+                                    {
+                                        <span class="text-xs text-yellow-600 font-medium mt-1 block">
+                                            Cần nộp tài liệu để hoàn thành
+                                        </span>
+                                    }
+                                    <div class="w-0 group-hover:w-16 h-1 bg-gradient-to-r from-blue-500 to-purple-500 transition-all duration-300 mt-2 rounded-full"></div>
+                                </div>
+                            </div>
+                            <!-- Task Type -->
+                            <div class="relative z-0 flex items-center">
+                                <div class="text-sm bg-blue-100 text-blue-700 px-2 py-1 rounded-full font-semibold">
+                                    @task.TaskType.ToString()
+                                </div>
+                            </div>
+                            <!-- Assigned Member -->
+                            <div class="relative z-0 flex items-center">
+                                <div class="flex items-center space-x-3">
+                                    <div class="w-10 h-10 bg-gradient-to-br from-gray-200 to-gray-300 rounded-full flex items-center justify-center group-hover:from-blue-200 group-hover:to-indigo-300 transition-all duration-200 shadow-sm">
+                                        <i class="fas fa-user text-gray-600 group-hover:text-blue-700 transition-colors duration-200"></i>
+                                    </div>
+                                    <span class="text-gray-900 font-medium group-hover:text-blue-900 transition-colors duration-200">
+                                        @(task.AssignedMemberName ?? "Chưa giao")
+                                    </span>
+                                </div>
+                            </div>
+                            <!-- Reviewer -->
+                            <div class="relative z-0 flex items-center">
+                                <div class="flex items-center space-x-3">
+                                    <div class="w-10 h-10 bg-gradient-to-br from-gray-200 to-gray-300 rounded-full flex items-center justify-center group-hover:from-blue-200 group-hover:to-indigo-300 transition-all duration-200 shadow-sm">
+                                        <i class="fas fa-user-shield text-gray-600 group-hover:text-blue-700 transition-colors duration-200"></i>
+                                    </div>
+                                    <span class="text-gray-900 font-medium group-hover:text-blue-900 transition-colors duration-200">
+                                        @(task.ReviewerName ?? "Chưa giao")
+                                    </span>
+                                </div>
+                            </div>
+                            <!-- Deadline -->
+                            <div class="relative z-0 flex items-center">
+                                <div class="flex items-center space-x-3">
+                                    <div class="w-10 h-10 bg-gradient-to-br from-gray-200 to-gray-300 rounded-full flex items-center justify-center group-hover:from-purple-200 group-hover:to-pink-300 transition-all duration-200 shadow-sm">
+                                        <i class="fas fa-calendar-alt text-gray-600 group-hover:text-purple-700 transition-colors duration-200"></i>
+                                    </div>
+                                    <div>
+                                        <span class="text-gray-900 font-medium group-hover:text-purple-900 transition-colors duration-200">
+                                            @task.Deadline.ToString("dd/MM/yyyy")
+                                        </span>
+                                        <p class="text-xs text-gray-500">
+                                            @(task.Deadline < DateTime.Now ? "Quá hạn" :
+                                              task.Deadline.Date == DateTime.Now.Date ? "Hôm nay" :
+                                              task.Deadline.Date == DateTime.Now.AddDays(1).Date ? "Ngày mai" :
+                                              $"{(task.Deadline - DateTime.Now).Days} ngày nữa")
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- Status -->
+                            <div class="relative z-0 flex items-center flex-col">
+                                <div class="inline-flex items-center space-x-2 px-4 py-2 rounded-full text-sm font-medium border-2 transition-all duration-200 hover:scale-105 hover:shadow-lg
+                                            @(task.Status == AppTaskStatus.ToDo ? "bg-gradient-to-r from-amber-100 to-orange-100 text-amber-800 border-amber-200" :
+                                              task.Status == AppTaskStatus.InProgress ? "bg-gradient-to-r from-blue-100 to-indigo-100 text-blue-800 border-blue-200" :
+                                              "bg-gradient-to-r from-green-100 to-emerald-100 text-green-800 border-green-200")">
+                                    @if (task.Status == AppTaskStatus.ToDo)
+                                    {
+                                        <div class="w-2 h-2 bg-amber-500 rounded-full animate-pulse"></div>
+                                    }
+                                    else if (task.Status == AppTaskStatus.InProgress)
+                                    {
+                                        <div class="flex space-x-1">
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.2s"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.4s"></div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <i class="fas fa-check-circle text-green-600"></i>
+                                    }
+                                    <span class="font-semibold">
+                                        @(task.Status == AppTaskStatus.ToDo ? "Chờ thực hiện" :
+                                          task.Status == AppTaskStatus.InProgress ? "Đang thực hiện" :
+                                          "Hoàn thành")
+                                    </span>
+                                </div>
+
+                                <!-- Progress Bar -->
+                                    @{
+                                        var progress = task.Progress ?? 0;
+
+                                        string progressColor = progress switch
+                                        {
+                                            <= 30 => "bg-red-400",
+                                            <= 50 => "bg-amber-400",
+                                            <= 80 => "bg-blue-500",
+                                            < 100 => "bg-green-400",
+                                            _ => "bg-green-600"
+                                        };
+
+                                        var progressWidth = progress == 0 ? "2px" : $"{progress}%";
+
+                                        bool showProgressBar = !(task.TaskType == TaskType.NonCode && !task.IsDocumentRequired && !task.IsContainer);// true; // task.TaskType == TaskType.NonCode || !task.IsDocumentRequired || !task.IsContainer;
+                                    }
+
+                                    @if (showProgressBar)
+                                    {
+                                        <div class="relative w-full mt-2 h-2.5 bg-gray-200 rounded-full overflow-hidden">
+                                            <div class="@progressColor absolute top-0 left-0 h-full rounded-full transition-all duration-500 ease-in-out"
+                                            style="width: @progressWidth">
+                                            </div>
+                                        </div>
+
+
+                                        <div class="text-xs mt-1 font-medium text-center">
+                                            <span class="@(task.TaskType == TaskType.NonCode ? GetReviewStatusColor(task.ReviewStatus) : "text-gray-600")">
+                                                @($"{progress}%")
+                                            </span>
+                                            @if (task.TaskType == TaskType.NonCode)
+                                            {
+                                                <span class="ml-1">
+                                                    @switch (task.ReviewStatus)
+                                                    {
+                                                        case ReviewStatus.Approved:
+                                                            <span class="text-green-600"> - Đã duyệt</span>
+                                                            break;
+                                                        case ReviewStatus.Rejected:
+                                                            <span class="text-red-600"> - Đã từ chối</span>
+                                                            break;
+                                                        case ReviewStatus.Pending:
+                                                            <span class="text-yellow-600"> - Chưa duyệt</span>
+                                                            break;
+                                                        default:
+                                                            break;
+                                                    }
+                                                </span>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                        </div>
+                        <!-- Subtask List -->
+                        @if (VisibleSubtaskIndex == index && task.Subtasks?.Any() == true)
+                        {
+                            <div class="ml-8 mt-2 px-4 py-2 bg-gray-50/80 backdrop-blur-sm rounded-lg border-l-4 border-blue-300 animate-fade-in-down">
+                                @foreach (var subtask in task.Subtasks)
+                                {
+                                    <div @onclick="() => ShowSubtaskDetail(subtask)"
+                                        class="grid grid-cols-[3fr_2fr_3fr_3fr_2.5fr] gap-4 px-4 py-3 mb-2 bg-white/90 rounded-md hover:bg-blue-50/80 transition-all duration-200 shadow-sm group relative cursor-pointer">
+                                        <!-- Subtask Title -->
+                                        <div class="flex items-center space-x-2">
+                                            <i class="text-blue-500"></i>
+                                            <div>
+                                                <p class="font-medium text-gray-900 group-hover:text-blue-900 line-clamp-2">@subtask.Title</p>
+                                            </div>
+                                        </div>
+                                        <!-- Task Type (Placeholder, assuming Subtask has no TaskType; use Status or other if needed) -->
+                                        <div class="flex items-center">
+                                            <span class="text-sm bg-blue-100 text-blue-700 px-2 py-1 rounded-full font-semibold">@subtask.TaskType</span>
+                                        </div>
+                                        <!-- Assigned Member -->
+                                        <div class="flex items-center space-x-2">
+                                            <div class="w-8 h-8 bg-gradient-to-br from-gray-200 to-gray-300 rounded-full flex items-center justify-center group-hover:from-blue-200 group-hover:to-indigo-300">
+                                                <i class="fas fa-user text-gray-600 group-hover:text-blue-700 text-sm"></i>
+                                            </div>
+                                            <span class="text-gray-900 group-hover:text-blue-900">@(subtask.AssignedMemberName ?? "Chưa giao")</span>
+                                        </div>
+                                        <!-- Reviewer -->
+                                        <div class="flex items-center space-x-2">
+                                            <div class="w-8 h-8 bg-gradient-to-br from-gray-200 to-gray-300 rounded-full flex items-center justify-center group-hover:from-blue-200 group-hover:to-indigo-300">
+                                                <i class="fas fa-user-shield text-gray-600 group-hover:text-blue-700 text-sm"></i>
+                                            </div>
+                                            <span class="text-gray-900 group-hover:text-blue-900">@(subtask.ReviewerName ?? "Chưa giao")</span>
+                                        </div>
+                                        <!-- Status and Actions -->
+                                        <div class="flex items-center justify-between space-x-2">
+                                            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium
+                                                         @(subtask.Status == AppTaskStatus.ToDo ? "bg-amber-100 text-amber-800" :
+                                                           subtask.Status == AppTaskStatus.InProgress ? "bg-blue-100 text-blue-800" :
+                                                           "bg-green-100 text-green-800")">
+                                                @if (subtask.Status == AppTaskStatus.ToDo)
+                                                {
+                                                    <div class="w-2 h-2 bg-amber-500 rounded-full animate-pulse mr-1"></div>
+                                                    <span class="font-semibold">Chờ thực hiện - @subtask.Progress%</span>
+                                                }
+                                                else if (subtask.Status == AppTaskStatus.InProgress)
+                                                {
+                                                    <div class="flex space-x-1 mr-1">
+                                                        <div class="w-1 h-4 bg-blue-500 rounded animate-pulse"></div>
+                                                        <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.2s"></div>
+                                                        <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.4s"></div>
+                                                    </div>
+                                                    <span class="font-semibold">Đang thực hiện - @subtask.Progress%</span>
+                                                }
+                                                else
+                                                {
+                                                    <i class="fas fa-check-circle text-green-600 mr-1"></i>
+                                                    <span class="font-semibold">Hoàn thành - @subtask.Progress%</span>
+                                                }
+                                            </span>
+                                        </div>
+                                        <!-- Attachments (Overlay on hover) -->
+                                        @if (subtask.Attachments?.Any() == true)
+                                        {
+                                            <div class="absolute bottom-0 left-0 right-0 bg-gray-50/90 px-4 py-2 rounded-b-md opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                                                <p class="text-xs text-gray-600 flex items-center gap-1">
+                                                    <i class="fas fa-paperclip text-blue-500"></i>
+                                                    File đính kèm:
+                                                </p>
+                                                <ul class="ml-4 text-xs text-blue-600">
+                                                    @foreach (var attachment in subtask.Attachments.Take(2))
+                                                    {
+                                                         <li class="truncate max-w-[200px]">
+                                                            <a href="@attachment" target="_blank" class="hover:underline">
+                                                                @attachment
+                                                            </a>
+                                                        </li>
+                                                    }
+                                                    @if (subtask.Attachments.Count > 2)
+                                                    {
+                                                        <li class="text-gray-500">+@(subtask.Attachments.Count - 2) file nữa</li>
+                                                    }
+                                                </ul>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+                <!-- Pagination and Footer -->
+                <div class="bg-gradient-to-r from-gray-50 to-gray-100 px-8 py-6 border-t border-gray-200/50 relative z-10">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center space-x-6">
+                            <span class="text-sm font-semibold text-gray-900">
+                                Tổng cộng: <span class="text-blue-600">@pagedResult.TotalRecords</span> nhiệm vụ
+                            </span>
+                            <div class="flex items-center space-x-4">
+                                <div class="flex items-center space-x-2">
+                                    <div class="w-3 h-3 bg-amber-400 rounded-full shadow-sm"></div>
+                                    <span class="text-sm text-gray-600">Chờ (@pagedResult.Items.Count(t => t.Status == AppTaskStatus.ToDo))</span>
+                                </div>
+                                <div class="flex items-center space-x-2">
+                                    <div class="w-3 h-3 bg-blue-400 rounded-full shadow-sm"></div>
+                                    <span class="text-sm text-gray-600">Đang làm (@pagedResult.Items.Count(t => t.Status == AppTaskStatus.InProgress))</span>
+                                </div>
+                                <div class="flex items-center space-x-2">
+                                    <div class="w-3 h-3 bg-green-400 rounded-full shadow-sm"></div>
+                                    <span class="text-sm text-gray-600">Hoàn thành (@pagedResult.Items.Count(t => t.Status == AppTaskStatus.Done))</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Pagination Controls -->
+                        <div class="flex items-center space-x-2">
+                            <button @onclick="PreviousPageAsync" disabled="@(pagedResult.PageNumber <= 1)"
+                                    class="px-3 py-1 rounded-lg text-sm font-semibold @(pagedResult.PageNumber <= 1 ? "bg-gray-200 text-gray-400 cursor-not-allowed" : "bg-blue-600 text-white hover:bg-blue-700")">
+                                Trước
+                            </button>
+                            <span class="text-sm text-gray-600">
+                                Trang @pagedResult.PageNumber / @pagedResult.TotalPages
+                            </span>
+                            <button @onclick="NextPageAsync" disabled="@(pagedResult.PageNumber >= pagedResult.TotalPages)"
+                                    class="px-3 py-1 rounded-lg text-sm font-semibold @(pagedResult.PageNumber >= pagedResult.TotalPages ? "bg-gray-200 text-gray-400 cursor-not-allowed" : "bg-blue-600 text-white hover:bg-blue-700")">
+                                Sau
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+   @if (showTaskDetail && selectedTask != null)
+{
+    <div class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 mt-6" @onclick="HideTaskDetailAsync">
+        <div class="bg-white backdrop-blur-sm rounded-xl shadow-xl max-w-5xl w-full max-h-[90vh] overflow-hidden border border-blue-100/50" @onclick:stopPropagation>
+            @if (isLoadingDetail)
+            {
+                <div class="flex justify-center items-center py-20">
+                    <div class="relative">
+                        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-blue-600"></div>
+                        <div class="absolute inset-0 animate-ping rounded-full h-16 w-16 border-2 border-blue-300 opacity-20"></div>
+                    </div>
+                </div>
+            }
+            else
+            {
+            <!-- Header -->
+            <div class="bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-4 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 bg-white/20 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-tasks text-sm"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-lg font-semibold">Chi tiết Task</h2>
+                        <p class="text-blue-100 text-sm">@selectedTask.TaskType.ToString()</p>
+                    </div>
+                </div>
+                <button @onclick="HideTaskDetailAsync" 
+                        class="text-white/80 hover:text-white hover:bg-white/20 rounded-lg p-2 transition-all duration-200">
+                    <i class="fas fa-times text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Content -->
+            <div class="p-6 overflow-y-auto max-h-[calc(80vh-120px)]" style="scroll-behavior: smooth; will-change: transform;">
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <!-- Left Column -->
+                    <div class="space-y-4">
+                        <!-- Task ID -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Mã Task</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <p class="text-gray-900 font-medium text-sm">@selectedTask.TaskId</p>
+                                <button @onclick="() => CopyToClipboardAsync(selectedTask.TaskId)" 
+                                        class="text-blue-600 hover:text-blue-800 text-xs">
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Title -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Tiêu đề</label>
+                            <p class="text-gray-900 font-medium mt-1">@selectedTask.Title</p>
+                        </div>
+
+                        <!-- Description -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Mô tả</label>
+                            <p class="text-gray-700 mt-1 leading-relaxed">@(selectedTask.Description ?? "Không có mô tả")</p>
+                        </div>
+
+                        <!-- Attachments -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                <i class="fas fa-paperclip text-blue-600"></i>
+                                File đính kèm
+                            </label>
+                            @if (selectedTask.Attachments != null && selectedTask.Attachments.Any())
+                            {
+                                <div class="mt-2 space-y-2">
+                                    @foreach (var attachment in selectedTask.Attachments)
+                                    {
+                                        <div class="flex items-center gap-2 p-2 bg-white rounded border border-blue-100 hover:border-blue-200 transition-colors">
+                                            <i class="fas fa-file text-blue-600 text-sm"></i>
+                                            <span class="text-sm text-gray-700 flex-1 truncate max-w-[300px]" title="@attachment">@attachment</span>
+                                            <button @onclick="() => CopyToClipboardAsync(attachment)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                <i class="fas fa-copy"></i>
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-gray-500 text-sm mt-1">Không có file đính kèm</p>
+                            }
+                        </div>
+
+                        <!-- Created Date -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Ngày tạo</label>
+                            <p class="text-gray-900 text-sm mt-1">@selectedTask.CreatedDate.ToString("dd/MM/yyyy HH:mm")</p>
+                        </div>
+
+                        <!-- Updated Date -->
+                        @if (selectedTask.UpdatedDate.HasValue)
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Ngày cập nhật</label>
+                                <p class="text-gray-900 text-sm mt-1">@selectedTask.UpdatedDate.Value.ToString("dd/MM/yyyy HH:mm")</p>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Right Column -->
+                    <div class="space-y-4">
+                        <!-- Task Type -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Loại Task</label>
+                            <div class="mt-1">
+                                <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium
+                                            @(selectedTask.TaskType == TaskType.NonCode ? "bg-green-100 text-green-800" :
+                                              "bg-blue-100 text-blue-800")">
+                                    @selectedTask.TaskType.ToString()
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Assigned Member -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Người được giao</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <div class="w-6 h-6 bg-blue-100 rounded-full flex items-center justify-center">
+                                    <i class="fas fa-user text-blue-600 text-xs"></i>
+                                </div>
+                                <p class="text-gray-900 text-sm">@(selectedTask.AssignedMemberName ?? "Chưa giao")</p>
+                            </div>
+                        </div>
+
+                        <!-- Reviewer -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Người duyệt</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <div class="w-6 h-6 bg-orange-100 rounded-full flex items-center justify-center">
+                                    <i class="fas fa-user-shield text-orange-600 text-xs"></i>
+                                </div>
+                                <p class="text-gray-900 text-sm">@(selectedTask.ReviewerName ?? "Chưa giao")</p>
+                            </div>
+                        </div>
+
+                        <!-- Status -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Trạng thái</label>
+                            <div class="mt-1">
+                                <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium border
+                                            @(selectedTask.Status == AppTaskStatus.ToDo ? "bg-amber-50 text-amber-700 border-amber-200" :
+                                              selectedTask.Status == AppTaskStatus.InProgress ? "bg-blue-50 text-blue-700 border-blue-200" :
+                                              "bg-green-50 text-green-700 border-green-200")">
+                                    @if (selectedTask.Status == AppTaskStatus.ToDo)
+                                    {
+                                        <div class="w-2 h-2 bg-amber-500 rounded-full"></div>
+                                    }
+                                    else if (selectedTask.Status == AppTaskStatus.InProgress)
+                                    {
+                                        <div class="flex space-x-1">
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.2s"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.4s"></div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <i class="fas fa-check-circle text-green-600 text-xs"></i>
+                                    }
+                                    @(selectedTask.Status == AppTaskStatus.ToDo ? "Chờ thực hiện" :
+                                      selectedTask.Status == AppTaskStatus.InProgress ? "Đang thực hiện" :
+                                      "Hoàn thành")
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Deadline -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Hạn chót</label>
+                            <div class="mt-1">
+                                <p class="text-gray-900 font-medium text-sm">@selectedTask.Deadline.ToString("dd/MM/yyyy")</p>
+                                <p class="text-xs text-gray-500 mt-1">
+                                    @(selectedTask.Deadline < DateTime.Now ? "Quá hạn" :
+                                      selectedTask.Deadline.Date == DateTime.Now.Date ? "Hôm nay" :
+                                      selectedTask.Deadline.Date == DateTime.Now.AddDays(1).Date ? "Ngày mai" :
+                                      $"{(selectedTask.Deadline - DateTime.Now).Days} ngày nữa")
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Repository URL (for TaskType.Code) -->
+                        @if (selectedTask.TaskType == TaskType.Code && !string.IsNullOrEmpty(selectedTask.RepositoryUrl))
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                    <i class="fas fa-code-branch text-blue-600"></i>
+                                    Repository URL
+                                </label>
+                                <a href="@selectedTask.RepositoryUrl" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-blue-600 hover:text-blue-800 underline truncate max-w-full block mt-1">
+                                    @selectedTask.RepositoryUrl
+                                </a>
+                                <button @onclick="() => CopyToClipboardAsync(selectedTask.RepositoryUrl)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                <i class="fas fa-copy"></i>
+                                            </button>
+                            </div>
+                        }
+
+                       <!-- Thay thế phần Submit Doc URL trong showTaskDetail -->
+                        @if (selectedTask.TaskType == TaskType.NonCode)
+                        {
+                            <div class="border-2 border-yellow-400 rounded-lg p-4 bg-green-50 shadow-md">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="flex items-center space-x-2">
+                                        <label class="text-xs font-bold text-gray-800 uppercase tracking-wide">Tài liệu nộp</label>
+                                        @if (TaskAttachments != null && TaskAttachments.UploadedDate != default)
+                                        {
+                                            <span class="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-1 rounded-full shadow-sm hover:bg-gray-200 transition-colors duration-200">
+                                                Nộp lúc: @TaskAttachments.UploadedDate.ToString("dd/MM/yyyy HH:mm")
+                                            </span>
+                                        }
+                                    </div>
+                                </div>
+                                @if (selectedTask.IsDocumentRequired)
+                                {
+                                    @if (TaskAttachments != null && !string.IsNullOrEmpty(TaskAttachments.DocUrl))
+                                    {
+                                        <div class="mt-2">
+                                            <div class="space-y-2">
+                                                <div class="flex items-center gap-3">
+                                                    <a href="@TaskAttachments.DocUrl" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-blue-600 hover:text-blue-800 underline">
+                                                        @TaskAttachments.DocUrl
+                                                    </a>
+                                                    @if (selectedTask.ReviewerId == CurrentMemberId && selectedTask.Status != AppTaskStatus.Done && selectedTask.ReviewStatus == ReviewStatus.Pending)
+                                                    {
+                                                        <button @onclick="@(() => ReviewDocumentAsync(true, TaskAttachments.Id))"
+                                                                disabled="@isSubmitting"
+                                                                class="px-3 py-1 bg-green-600 text-white rounded-lg text-xs font-medium hover:bg-green-700 transition-colors @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                                                            @(isSubmitting ? "Đang xử lý..." : "Duyệt")
+                                                        </button>
+                                                        <button @onclick="@(() => ReviewDocumentAsync(false, TaskAttachments.Id))"
+                                                                disabled="@isSubmitting"
+                                                                class="px-3 py-1 bg-red-600 text-white rounded-lg text-xs font-medium hover:bg-red-700 transition-colors @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                                                            @(isSubmitting ? "Đang xử lý..." : "Từ chối")
+                                                        </button>
+                                                    }
+                                                </div>
+                                                <div class="mt-1">
+                                                    <span class="text-sm font-medium @GetReviewStatusColor(selectedTask.ReviewStatus)">
+                                                        @if (selectedTask.ReviewStatus == ReviewStatus.Approved)
+                                                        {
+                                                            <span>✅ Đã duyệt</span>
+                                                        }
+                                                        else if (selectedTask.ReviewStatus == ReviewStatus.Rejected)
+                                                        {
+                                                            <span>❌ Đã từ chối</span>
+                                                        }
+                                                        else if (selectedTask.ReviewStatus == ReviewStatus.Pending)
+                                                        {
+                                                            <span>⏳ Chưa duyệt</span>
+                                                        }
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <p class="text-sm font-medium text-gray-600 mt-2">Chưa nộp tài liệu</p>
+                                    }
+                                }
+                                else
+                                {
+                                    <p class="text-sm font-medium text-gray-600 mt-2">Task không cần submit tài liệu</p>
+                                }
+                            </div>
+                        }
+
+                        <!-- Commit/MR History (for TaskType.Code) -->
+                        @if (selectedTask.TaskType == TaskType.Code)
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                    <i class="fas fa-history text-blue-600"></i>
+                                    Lịch sử Commit/MR
+                                </label>
+                                @if (TaskHistories != null && TaskHistories.Any())
+                                {
+                                    <div class="mt-2 space-y-2 max-h-40 overflow-y-auto">
+                                        @foreach (var history in TaskHistories.OrderByDescending(h => h.CreatedDate))
+                                        {
+                                            <div class="flex items-center justify-between p-2 bg-white rounded border border-blue-100 hover:border-blue-200 transition-colors">
+                                                <span class="text-sm text-gray-700">
+                                                    @(history.Action == TaskAction.Commit ? "Commit" :
+                                                      history.Action == TaskAction.MR ? "Merge Request" :
+                                                      history.Action.ToString())
+                                                    @if (history.CreatedDate != DateTime.MinValue)
+                                                    {
+                                                        <span class="text-xs text-gray-500 ml-2">@history.CreatedDate.ToString("dd/MM/yyyy HH:mm")</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-xs text-gray-500 ml-2">Chưa có ngày</span>
+                                                    }
+                                                </span>
+                                                <button @onclick="() => CopyToClipboardAsync(history.Details)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                    <i class="fas fa-copy"></i>
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    <p class="text-gray-500 text-sm mt-1">Chưa có commit hoặc MR</p>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="border-t border-blue-200/50 p-4 bg-blue-50/30">
+                <div class="flex justify-end gap-3">
+                    @if (IsLeader)
+                    {
+                        <div class="flex gap-3">
+                            <button @onclick="() => EditTaskAsync(selectedTask)"
+                                    class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                                <i class="fas fa-edit text-sm"></i>
+                                Chỉnh sửa
+                            </button>
+                            <button @onclick="() => DeleteTaskAsync(selectedTask.TaskId)"
+                                    class="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors flex items-center gap-2">
+                                <i class="fas fa-trash text-sm"></i>
+                                Xóa
+                            </button>
+                        </div>
+                    }
+                    else if (selectedTask.AssignedMemberId == CurrentMemberId && TaskAttachments == null && selectedTask.IsDocumentRequired)
+                    {
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Nộp tài liệu
+                        </button>
+                    }
+                    else if (selectedTask.AssignedMemberId == CurrentMemberId && TaskAttachments != null  && selectedTask.ReviewStatus == ReviewStatus.Rejected)
+                    {
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Nộp tài liệu mới
+                        </button>
+                    }
+                    else if (selectedTask.AssignedMemberId == CurrentMemberId && TaskAttachments != null  && selectedTask.ReviewStatus == ReviewStatus.Pending)
+                    {
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Cập nhật tài liệu
+                            </button>
+                    }
+                    else if (selectedTask.AssignedMemberId == CurrentMemberId && !selectedTask.IsDocumentRequired && selectedTask.Deadline >= DateTime.Now && !selectedTask.IsContainer)
+                    {
+                        <button @onclick="() => UpdateTaskStatusAsync(selectedTask)"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-sync-alt text-sm"></i>
+                            Cập nhật trạng thái
+                        </button> 
+                    }
+                </div>
+            </div>
+            }
+        </div>
+    </div>
+}
+
+    <!-- Create Task Modal -->
+  @if (showCreateTaskModal)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="HideCreateTaskModal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-3xl mx-auto relative animate-modal-pop" @onclick:stopPropagation>
+            <button @onclick="HideCreateTaskModal" class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent transition-all duration-200 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-plus-circle text-blue-900"></i>
+                Tạo Task mới
+            </h3>
+            @if (!string.IsNullOrEmpty(createErrorMessage))
+            {
+                <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-3 rounded mb-4 text-sm animate-pulse">
+                    <p>@createErrorMessage</p>
+                </div>
+            }
+            <EditForm Model="taskRequest" OnValidSubmit="HandleCreateTask" FormName="createTask" class="mt-4">
+                <DataAnnotationsValidator />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- Cột trái -->
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-signature text-gray-700"></i>
+                                Tiêu đề:
+                            </label>
+                            <InputText @bind-Value="taskRequest.Title" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập tiêu đề task..." />
+                            <ValidationMessage For="() => taskRequest.Title" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-align-left text-gray-700"></i>
+                                Mô tả:
+                            </label>
+                            <InputTextArea @bind-Value="taskRequest.Description" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" rows="4" placeholder="Nhập mô tả task..." />
+                            <ValidationMessage For="() => taskRequest.Description" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-paperclip text-gray-700"></i>
+                                File đính kèm (URLs):
+                            </label>
+                            <InputText @bind-Value="attachmentsInput" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập URLs, ví dụ: url1,url2" />
+                            <p class="text-gray-500 text-xs mt-1">Để trống nếu không có file đính kèm</p>
+                        </div>
+
+                        @if (taskRequest.TaskType == TaskType.Code)
+                        {
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-code-branch text-gray-700"></i>
+                                    Repository URL:
+                                </label>
+                                <InputText @bind-Value="taskRequest.RepositoryUrl" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập URL repository (ví dụ: https://github.com/user/repo)" />
+                                <ValidationMessage For="() => taskRequest.RepositoryUrl" class="text-red-500 text-xs mt-1" />
+                            </div>
+                        }
+                    </div>
+                    <!-- Cột phải -->
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-tasks text-gray-700"></i>
+                                Loại Task:
+                            </label>
+                            <InputSelect @bind-Value="taskRequest.TaskType" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                @foreach (var type in Enum.GetValues(typeof(TaskType)))
+                                {
+                                    <option value="@type">@type</option>
+                                }
+                            </InputSelect>
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-user text-gray-700"></i>
+                                Người được giao:
+                            </label>
+                            <InputSelect @bind-Value="taskRequest.AssignedMemberId" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                <option value="">Chưa chọn</option>
+                                @foreach (var member in Members ?? new List<MemberDto>())
+                                {
+                                    <option value="@member.MemberId">@member.Name</option>
+                                }
+                            </InputSelect>
+                            <ValidationMessage For="() => taskRequest.AssignedMemberId" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-user-shield text-gray-700"></i>
+                                Người phê duyệt:
+                            </label>
+                            <InputSelect @bind-Value="taskRequest.ReviewerId" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                <option value="">Chưa chọn</option>
+                                @foreach (var member in Members ?? new List<MemberDto>())
+                                {
+                                    <option value="@member.MemberId">@member.Name</option>
+                                }
+                            </InputSelect>
+                            <ValidationMessage For="() => taskRequest.ReviewerId" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-calendar-alt text-gray-700"></i>
+                                Hạn chót:
+                            </label>
+                            <InputDate @bind-Value="taskRequest.Deadline" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50" />
+                            <ValidationMessage For="() => taskRequest.Deadline" class="text-red-500 text-xs mt-1" />
+                        </div>
+
+                        <div>
+                            <label class="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                                <InputCheckbox @bind-Value="taskRequest.IsContainer" class="h-4 w-4 text-blue-600 focus:ring-2 focus:ring-blue-500 border-gray-300 rounded" />
+                                <span class="flex items-center gap-1">
+                                    <i class="fas fa-box text-gray-700"></i>
+                                    Là task đơn lẻ (không có subtask)
+                                </span>
+                            </label>
+                        </div>
+
+                        @if (taskRequest.TaskType == TaskType.NonCode)
+                        {
+                            <div>
+                                <label class="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                                    <InputCheckbox @bind-Value="taskRequest.IsDocumentRequired" class="h-4 w-4 text-blue-600 focus:ring-2 focus:ring-blue-500 border-gray-300 rounded" />
+                                    <span class="flex items-center gap-1">
+                                        <i class="fas fa-file-alt text-gray-700"></i>
+                                        Yêu cầu tài liệu
+                                    </span>
+                                </label>
+                            </div>
+                        }
+                    </div>
+                </div>
+                <!-- Nút điều khiển -->
+                <div class="flex gap-3 mt-6">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:from-blue-700 hover:to-sky-600 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 animate-btn-pop text-sm flex items-center justify-center gap-2 @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-plus-circle"></i>
+                        @(isSubmitting ? "Đang tạo..." : "Tạo")
+                    </button>
+                    <button type="button" @onclick="HideCreateTaskModal" class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm flex items-center justify-center gap-2">
+                        <i class="fas fa-times-circle"></i>
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+    <!-- Edit Task Modal -->
+@if (showEditTaskModal && selectedTask != null)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="HideEditTaskModal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-3xl mx-auto relative animate-modal-pop" @onclick:stopPropagation>
+            
+            <!-- Close button -->
+            <button @onclick="HideEditTaskModal"
+                    class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+
+            <!-- Header -->
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent transition-all duration-200 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-edit text-blue-900"></i>
+                Cập nhật Task
+            </h3>
+
+            <!-- Form -->
+            <EditForm Model="editTaskRequest" OnValidSubmit="HandleEditTask" class="mt-6 space-y-4">
+                <DataAnnotationsValidator />
+                <div class="grid @(IsLeader ? "sm:grid-cols-2" : "grid-cols-1") gap-6 mt-4">
+                    
+                    <!-- Cột trái -->
+                    <div class="space-y-4">
+                        @if (IsLeader)
+                        {
+                            <!-- Tiêu đề -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-signature text-gray-700"></i>
+                                    Tiêu đề:
+                                </label>
+                                <InputText @bind-Value="editTaskRequest.Title"
+                                           class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                           placeholder="Nhập tiêu đề task..." />
+                                <ValidationMessage For="() => editTaskRequest.Title" class="text-red-500 text-xs mt-1" />
+                            </div>
+
+                            <!-- Mô tả -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-align-left text-gray-700"></i>
+                                    Mô tả:
+                                </label>
+                                <InputTextArea @bind-Value="editTaskRequest.Description"
+                                               class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                               rows="4" placeholder="Nhập mô tả task..." />
+                                <ValidationMessage For="() => editTaskRequest.Description" class="text-red-500 text-xs mt-1" />
+                            </div>
+
+                            <!-- Loại task -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-tasks text-gray-700"></i>
+                                    Loại Task:
+                                </label>
+                                <InputSelect @bind-Value="editTaskRequest.TaskType"
+                                             disabled
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    @foreach (var type in Enum.GetValues(typeof(TaskType)))
+                                    {
+                                        <option value="@type">@type</option>
+                                    }
+                                </InputSelect>
+                            </div>
+
+                            <!-- Người được giao -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-user text-gray-700"></i>
+                                    Người được giao:
+                                </label>
+                                <InputSelect @bind-Value="editTaskRequest.AssignedMemberId"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    <option value="">Chưa giao</option>
+                                    @foreach (var member in Members ?? new List<MemberDto>())
+                                    {
+                                        <option value="@member.MemberId">@member.Name</option>
+                                    }
+                                </InputSelect>
+                            </div>
+                        }
+                        else
+                        {
+
+                        <!-- Trạng thái -->
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-info text-gray-700"></i>
+                                Trạng thái:
+                            </label>
+                            <InputSelect @bind-Value="editTaskRequest.Status"
+                                         class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                <option value="@AppTaskStatus.ToDo">Chưa làm</option>
+                                <option value="@AppTaskStatus.InProgress">Đang làm</option>
+                                <option value="@AppTaskStatus.Done">Hoàn thành</option>
+                            </InputSelect>
+                        </div>
+                        }
+                    </div>
+
+                    <!-- Cột phải -->
+                    <div class="space-y-4">
+                        @if (IsLeader)
+                        {
+                            <!-- Người phê duyệt -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-user-check text-gray-700"></i>
+                                    Người phê duyệt:
+                                </label>
+                                <InputSelect @bind-Value="editTaskRequest.ReviewerId"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    <option value="">Chưa chọn</option>
+                                    @foreach (var member in Members ?? new List<MemberDto>())
+                                    {
+                                        <option value="@member.MemberId">@member.Name</option>
+                                    }
+                                </InputSelect>
+                            </div>
+
+                            <!-- Hạn chót -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-calendar-alt text-gray-700"></i>
+                                    Hạn chót:
+                                </label>
+                                <InputDate @bind-Value="editTaskRequest.Deadline"
+                                           class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50" />
+                                <ValidationMessage For="() => editTaskRequest.Deadline" class="text-red-500 text-xs mt-1" />
+                            </div>
+
+                            <!-- File đính kèm -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-paperclip text-gray-700"></i>
+                                    File đính kèm (URLs):
+                                </label>
+                                <InputText @bind-Value="editAttachmentsInput"
+                                           class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                           placeholder="Cập nhật URLs, ví dụ: url1,url2" />
+                                <p class="text-gray-500 text-xs mt-1">Để trống nếu không cập nhật file đính kèm</p>
+                            </div>
+                            
+                            @if (taskRequest.TaskType == TaskType.Code)
+                            {
+                                <div>
+                                    <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                        <i class="fas fa-code-branch text-gray-600"></i>
+                                        Repository URL:
+                                    </label>
+                                    <InputText @bind-Value="editTaskRequest.RepositoryUrl"
+                                               class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"/>
+                                </div>
+                            }
+
+                            @if (IsLeader && CurrentMemberId == editTaskRequest.AssignedMemberId)
+                            {
+                                <div>
+                                    <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                        <i class="fas fa-info-circle text-gray-700"></i>
+                                        Trạng thái Task:
+                                    </label>
+                                    <InputSelect @bind-Value="editTaskRequest.Status"
+                                                 class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                        <option value="@AppTaskStatus.ToDo">Chưa làm</option>
+                                        <option value="@AppTaskStatus.InProgress">Đang làm</option>
+                                        <option value="@AppTaskStatus.Done">Hoàn thành</option>
+                                    </InputSelect>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+
+                <!-- Nút điều khiển -->
+                <div class="flex gap-4 pt-6">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:bg-blue-700 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 text-sm flex items-center justify-center gap-2 @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-save"></i>
+                        @(isSubmitting ? "Đang lưu..." : "Lưu")
+                    </button>
+                    <button type="button" @onclick="HideEditTaskModal"
+                            class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm flex items-center justify-center gap-2">
+                        <i class="fas fa-times-circle"></i>
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+    <!-- Delete Task Confirmation Modal -->
+    @if (showDeleteTaskModal && taskToDelete != null)
+    {
+        <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="CancelDeleteTask">
+            <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full mx-4 relative animate-modal-pop" @onclick:stopPropagation>
+                <button @onclick="CancelDeleteTask" class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                    <i class="fas fa-times"></i>
+                </button>
+                <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent mb-4 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                    <i class="fas fa-trash text-blue-900"></i>
+                    Xác nhận xóa Task
+                </h3>
+                <p class="text-base text-gray-600 mb-4 text-center">Bạn có chắc muốn xóa task <strong>@taskToDelete.Title</strong>? Hành động này không thể hoàn tác.</p>
+                <div class="flex gap-3">
+                    <button @onclick="ConfirmDeleteTask"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:from-blue-700 hover:to-sky-600 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 animate-btn-pop text-sm @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-check-circle mr-1"></i> @(isSubmitting ? "Đang xóa..." : "Xác nhận")
+                    </button>
+                    <button @onclick="CancelDeleteTask" class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm">
+                        <i class="fas fa-times-circle mr-1"></i> Hủy
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- Manage SubTask -->
+<!-- Create Subtask Modal -->
+@if (showCreateSubtaskModal && selectedTask != null)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="HideCreateSubtaskModal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-3xl mx-auto relative animate-modal-pop" @onclick:stopPropagation>
+            <button @onclick="HideCreateSubtaskModal" class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent transition-all duration-200 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-plus-circle text-blue-900"></i>
+                Tạo Subtask mới
+            </h3>
+            @if (!string.IsNullOrEmpty(createErrorMessage))
+            {
+                <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-3 rounded mb-4 text-sm animate-pulse">
+                    <p>@createErrorMessage</p>
+                </div>
+            }
+            <EditForm Model="subtaskRequest" OnValidSubmit="HandleCreateSubtask" FormName="createSubtask" class="mt-4">
+                <DataAnnotationsValidator />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- Cột trái -->
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-signature text-gray-700"></i>
+                                Tiêu đề:
+                            </label>
+                            <InputText @bind-Value="subtaskRequest.Title" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập tiêu đề subtask..." />
+                            <ValidationMessage For="() => subtaskRequest.Title" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-align-left text-gray-700"></i>
+                                Mô tả:
+                            </label>
+                            <InputTextArea @bind-Value="subtaskRequest.Description" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" rows="4" placeholder="Nhập mô tả subtask..." />
+                            <ValidationMessage For="() => subtaskRequest.Description" class="text-red-500 text-xs mt-1" />
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-paperclip text-gray-700"></i>
+                                File đính kèm (URLs):
+                            </label>
+                            <InputText @bind-Value="attachmentsInput" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập URLs, ví dụ: url1,url2" />
+                            <p class="text-gray-500 text-xs mt-1">Để trống nếu không có file đính kèm</p>
+                        </div>
+                        @if (selectedTask.TaskType == TaskType.Code)
+                        {
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-code-branch text-gray-700"></i>
+                                    Repository URL:
+                                </label>
+                                <InputText @bind-Value="subtaskRequest.RepositoryUrl" disabled class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập URL repository (ví dụ: https://github.com/user/repo)" />
+                                <ValidationMessage For="() => subtaskRequest.RepositoryUrl" class="text-red-500 text-xs mt-1" />
+                            </div>
+                        }
+                    </div>
+                    <!-- Cột phải -->
+                    <div class="space-y-4">
+                        <div>
+                             <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                 <i class="fas fa-tasks text-gray-700"></i>
+                                 Loại Task:
+                             </label>
+                             <InputSelect @bind-Value="selectedTask.TaskType" disabled class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                 @foreach (var type in Enum.GetValues(typeof(TaskType)))
+                                 {
+                                     <option value="@type">@type</option>
+                                 }
+                             </InputSelect>
+                         </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-user text-gray-700"></i>
+                                Người được giao:
+                            </label>
+                            <InputSelect @bind-Value="selectedTask.AssignedMemberId" disabled class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                <option value="">Chưa chọn</option>
+                                @foreach (var member in Members ?? new List<MemberDto>())
+                                {
+                                    <option value="@member.MemberId">@member.Name</option>
+                                }
+                            </InputSelect>
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                <i class="fas fa-user-shield text-gray-700"></i>
+                                Người phê duyệt:
+                            </label>
+                            <InputSelect @bind-Value="selectedTask.ReviewerId" disabled class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                <option value="">Chưa chọn</option>
+                                @foreach (var member in Members ?? new List<MemberDto>())
+                                {
+                                    <option value="@member.MemberId">@member.Name</option>
+                                }
+                            </InputSelect>
+                        </div>
+                        @if (selectedTask.TaskType == TaskType.NonCode)
+                        {
+                            <div>
+                                <label class="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                                    <InputCheckbox @bind-Value="subtaskRequest.IsDocumentRequired" class="h-4 w-4 text-blue-600 focus:ring-2 focus:ring-blue-500 border-gray-300 rounded" />
+                                    <span class="flex items-center gap-1">
+                                        <i class="fas fa-file-alt text-gray-700"></i>
+                                        Yêu cầu tài liệu
+                                    </span>
+                                </label>
+                            </div>
+                        }
+                    </div>
+                </div>
+                <div class="flex gap-3 mt-6">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:from-blue-700 hover:to-sky-600 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 animate-btn-pop text-sm flex items-center justify-center gap-2 @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-plus-circle"></i>
+                        @(isSubmitting ? "Đang tạo..." : "Tạo")
+                    </button>
+                    <button type="button" @onclick="HideCreateSubtaskModal" class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm flex items-center justify-center gap-2">
+                        <i class="fas fa-times-circle"></i>
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Subtask Detail Modal -->
+@if (showSubtaskDetail && selectedSubtask != null)
+{
+    <div class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 mt-6" @onclick="HideSubtaskDetailAsync">
+        <div class="bg-white backdrop-blur-sm rounded-xl shadow-xl max-w-5xl w-full max-h-[90vh] overflow-hidden border border-blue-100/50" @onclick:stopPropagation>
+            @if (isLoadingDetail)
+            {
+                <!-- Hiển thị loading indicator khi đang tải dữ liệu -->
+                <div class="flex justify-center items-center py-20">
+                    <div class="relative">
+                        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-blue-600"></div>
+                        <div class="absolute inset-0 animate-ping rounded-full h-16 w-16 border-2 border-blue-300 opacity-20"></div>
+                    </div>
+                </div>
+            }
+            else
+            {
+            <!-- Header -->
+            <div class="bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-4 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 bg-white/20 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-tasks text-sm"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-lg font-semibold">Chi tiết Subtask</h2>
+                        <p class="text-blue-100 text-sm">@selectedSubtask.TaskType.ToString()</p>
+                    </div>
+                </div>
+                <button @onclick="HideSubtaskDetailAsync" 
+                        class="text-white/80 hover:text-white hover:bg-white/20 rounded-lg p-2 transition-all duration-200">
+                    <i class="fas fa-times text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Content -->
+            <div class="p-6 overflow-y-auto max-h-[calc(80vh-120px)]">
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <!-- Left Column -->
+                    <div class="space-y-4">
+                        <!-- Subtask ID -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Mã Subtask</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <p class="text-gray-900 font-medium text-sm">@selectedSubtask.SubtaskId</p>
+                                <button @onclick="() => CopyToClipboardAsync(selectedSubtask.SubtaskId)" 
+                                        class="text-blue-600 hover:text-blue-800 text-xs">
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Title -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Tiêu đề</label>
+                            <p class="text-gray-900 font-medium mt-1">@selectedSubtask.Title</p>
+                        </div>
+
+                        <!-- Description -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Mô tả</label>
+                            <p class="text-gray-700 mt-1 leading-relaxed">@(selectedSubtask.Description ?? "Không có mô tả")</p>
+                        </div>
+
+                        <!-- Attachments -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                <i class="fas fa-paperclip text-blue-600"></i>
+                                File đính kèm
+                            </label>
+                            @if (selectedSubtask.Attachments != null && selectedSubtask.Attachments.Any())
+                            {
+                                <div class="mt-2 space-y-2">
+                                    @foreach (var attachment in selectedSubtask.Attachments)
+                                    {
+                                        <div class="flex items-center gap-2 p-2 bg-white rounded border border-blue-100 hover:border-blue-200 transition-colors">
+                                            <i class="fas fa-file text-blue-600 text-sm"></i>
+                                            <span class="text-sm text-gray-700 flex-1 truncate max-w-[300px]" title="@attachment">@attachment</span>
+                                            <button @onclick="() => CopyToClipboardAsync(attachment)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                <i class="fas fa-copy"></i>
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-gray-500 text-sm mt-1">Không có file đính kèm</p>
+                            }
+                        </div>
+
+                        <!-- Created Date -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Ngày tạo</label>
+                            <p class="text-gray-900 text-sm mt-1">@selectedSubtask.CreatedDate.ToString("dd/MM/yyyy HH:mm")</p>
+                        </div>
+
+                        <!-- Updated Date -->
+                        @if (selectedSubtask.UpdatedDate.HasValue)
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Ngày cập nhật</label>
+                                <p class="text-gray-900 text-sm mt-1">@selectedSubtask.UpdatedDate.Value.ToString("dd/MM/yyyy HH:mm")</p>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Right Column -->
+                    <div class="space-y-4">
+                        <!-- Task Type -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Loại Task</label>
+                            <div class="mt-1">
+                                <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium
+                                            @(selectedSubtask.TaskType == TaskType.NonCode ? "bg-green-100 text-green-800" :
+                                              "bg-blue-100 text-blue-800")">
+                                    @selectedSubtask.TaskType.ToString()
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Assigned Member -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Người được giao</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <div class="w-6 h-6 bg-blue-100 rounded-full flex items-center justify-center">
+                                    <i class="fas fa-user text-blue-600 text-xs"></i>
+                                </div>
+                                <p class="text-gray-900 text-sm">@(selectedSubtask.AssignedMemberName ?? "Chưa giao")</p>
+                            </div>
+                        </div>
+
+                        <!-- Reviewer -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Người duyệt</label>
+                            <div class="flex items-center gap-2 mt-1">
+                                <div class="w-6 h-6 bg-orange-100 rounded-full flex items-center justify-center">
+                                    <i class="fas fa-user-shield text-orange-600 text-xs"></i>
+                                </div>
+                                <p class="text-gray-900 text-sm">@(selectedSubtask.ReviewerName ?? "Chưa giao")</p>
+                            </div>
+                        </div>
+
+                        <!-- Status -->
+                        <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                            <label class="text-xs font-medium text-gray-600 uppercase tracking-wide">Trạng thái</label>
+                            <div class="mt-1">
+                                <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium border
+                                            @(selectedSubtask.Status == AppTaskStatus.ToDo ? "bg-amber-50 text-amber-700 border-amber-200" :
+                                              selectedSubtask.Status == AppTaskStatus.InProgress ? "bg-blue-50 text-blue-700 border-blue-200" :
+                                              "bg-green-50 text-green-700 border-green-200")">
+                                    @if (selectedSubtask.Status == AppTaskStatus.ToDo)
+                                    {
+                                        <div class="w-2 h-2 bg-amber-500 rounded-full"></div>
+                                    }
+                                    else if (selectedSubtask.Status == AppTaskStatus.InProgress)
+                                    {
+                                        <div class="flex space-x-1">
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.2s"></div>
+                                            <div class="w-1 h-4 bg-blue-500 rounded animate-pulse" style="animation-delay: 0.4s"></div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <i class="fas fa-check-circle text-green-600 text-xs"></i>
+                                    }
+                                    @(selectedSubtask.Status == AppTaskStatus.ToDo ? "Chờ thực hiện" :
+                                      selectedSubtask.Status == AppTaskStatus.InProgress ? "Đang thực hiện" :
+                                      "Hoàn thành")
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Repository URL (for TaskType.Code) -->
+                        @if (selectedSubtask.TaskType == TaskType.Code && !string.IsNullOrEmpty(selectedSubtask.RepositoryUrl))
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                    <i class="fas fa-code-branch text-blue-600"></i>
+                                    Repository URL
+                                </label>
+                                <a href="@selectedSubtask.RepositoryUrl" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-blue-600 hover:text-blue-800 underline truncate max-w-full block mt-1">
+                                    @selectedSubtask.RepositoryUrl
+                                </a>
+                                <button @onclick="() => CopyToClipboardAsync(selectedSubtask.RepositoryUrl)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                <i class="fas fa-copy"></i>
+                                            </button>
+                            </div>
+                        }
+
+                        <!-- Thay thế phần Submit Doc URL trong showSubtaskDetail -->
+                        @if (selectedSubtask.TaskType == TaskType.NonCode)
+                        {
+                            <div class="border-2 border-yellow-400 rounded-lg p-4 bg-green-50 shadow-md">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="flex items-center space-x-2">
+                                        <label class="text-xs font-bold text-gray-800 uppercase tracking-wide">Tài liệu nộp</label>
+                                        @if (SubtaskAttachments != null && SubtaskAttachments.UploadedDate != default)
+                                        {
+                                            <span class="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-1 rounded-full shadow-sm hover:bg-gray-200 transition-colors duration-200">
+                                                Nộp lúc: @SubtaskAttachments.UploadedDate.ToString("dd/MM/yyyy HH:mm")
+                                            </span>
+                                        }
+                                    </div>
+                                </div>
+                                @if (selectedSubtask.IsDocumentRequired)
+                                {
+                                    @if (SubtaskAttachments != null && !string.IsNullOrEmpty(SubtaskAttachments.DocUrl))
+                                    {
+                                        <div class="mt-2">
+                                            <div class="space-y-2">
+                                                <div class="flex items-center gap-3">
+                                                    <a href="@SubtaskAttachments.DocUrl" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-blue-600 hover:text-blue-800 underline">
+                                                        @SubtaskAttachments.DocUrl
+                                                    </a>
+                                                    @if (selectedSubtask.ReviewerId == CurrentMemberId && selectedSubtask.Status != AppTaskStatus.Done && selectedSubtask.ReviewStatus == ReviewStatus.Pending)
+                                                    {
+                                                        <button @onclick="@(() => ReviewDocumentAsync(true, SubtaskAttachments.Id))"
+                                                                disabled="@isSubmitting"
+                                                                class="px-3 py-1 bg-green-600 text-white rounded-lg text-xs font-medium hover:bg-green-700 transition-colors @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                                                            @(isSubmitting ? "Đang xử lý..." : "Duyệt")
+                                                        </button>
+                                                        <button @onclick="@(() => ReviewDocumentAsync(false, SubtaskAttachments.Id))"
+                                                                disabled="@isSubmitting"
+                                                                class="px-3 py-1 bg-red-600 text-white rounded-lg text-xs font-medium hover:bg-red-700 transition-colors @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                                                            @(isSubmitting ? "Đang xử lý..." : "Từ chối")
+                                                        </button>
+                                                    }
+                                                </div>
+                                                @if (selectedSubtask.ReviewerId == CurrentMemberId && selectedSubtask.Status != AppTaskStatus.Done && selectedSubtask.ReviewStatus == ReviewStatus.Pending)
+                                                {
+                                                    <span class="text-xs text-yellow-600 block">* Vui lòng duyệt tài liệu để người được giao hoàn thành task!</span>
+                                                }
+                                                <div class="mt-1">
+                                                    <span class="text-sm font-medium @GetReviewStatusColor(selectedSubtask.ReviewStatus)">
+                                                        @if (selectedSubtask.ReviewStatus == ReviewStatus.Approved)
+                                                        {
+                                                            <span>✅ Đã duyệt</span>
+                                                        }
+                                                        else if (selectedSubtask.ReviewStatus == ReviewStatus.Rejected)
+                                                        {
+                                                            <span>❌ Đã từ chối</span>
+                                                        }
+                                                        else if (selectedSubtask.ReviewStatus == ReviewStatus.Pending)
+                                                        {
+                                                            <span>⏳ Chưa duyệt</span>
+                                                        }
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <p class="text-sm font-medium text-gray-600 mt-2">Chưa nộp tài liệu</p>
+                                    }
+                                }
+                                else
+                                {
+                                    <p class="text-sm font-medium text-gray-600 mt-2">Task không cần submit tài liệu</p>
+                                }
+                            </div>
+                        }
+
+                        <!-- Commit/MR History (for TaskType.Code) -->
+                        @if (selectedSubtask.TaskType == TaskType.Code)
+                        {
+                            <div class="border border-blue-200/50 rounded-lg p-4 bg-blue-50/30">
+                                <label class="text-xs font-medium text-gray-600 uppercase tracking-wide flex items-center gap-2">
+                                    <i class="fas fa-history text-blue-600"></i>
+                                    Lịch sử Commit/MR
+                                </label>
+                                @if (TaskHistories != null && TaskHistories.Any())
+                                {
+                                    <div class="mt-2 space-y-2 max-h-40 overflow-y-auto">
+                                        @foreach (var history in TaskHistories.OrderByDescending(h => h.CreatedDate))
+                                        {
+                                            <div class="flex items-center justify-between p-2 bg-white rounded border border-blue-100 hover:border-blue-200 transition-colors">
+                                                <span class="text-sm text-gray-700">
+                                                    @(history.Action == TaskAction.Commit ? "Commit" :
+                                                      history.Action == TaskAction.MR ? "Merge Request" :
+                                                      history.Action.ToString())
+                                                    @if (history.CreatedDate != DateTime.MinValue)
+                                                    {
+                                                        <span class="text-xs text-gray-500 ml-2">@history.CreatedDate.ToString("dd/MM/yyyy HH:mm")</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-xs text-gray-500 ml-2">Chưa có ngày</span>
+                                                    }
+                                                </span>
+                                                <button @onclick="() => CopyToClipboardAsync(history.Details)" class="text-blue-600 hover:text-blue-800 text-xs">
+                                                    <i class="fas fa-copy"></i>
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    <p class="text-gray-500 text-sm mt-1">Chưa có commit hoặc MR</p>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="border-t border-blue-200/50 p-4 bg-blue-50/30">
+                <div class="flex justify-end gap-3">
+                    @if (IsLeader)
+                    {
+                        <div class="flex gap-3">
+                            <button @onclick="() => ShowEditSubtask(selectedSubtask)"
+                                    class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                                <i class="fas fa-edit text-sm"></i>
+                                Chỉnh sửa
+                            </button>
+                            <button @onclick="() => ConfirmDeleteSubtask(selectedSubtask)"
+                                    class="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors flex items-center gap-2">
+                                <i class="fas fa-trash text-sm"></i>
+                                Xóa
+                            </button>
+                        </div>
+                    }
+                    else if (selectedSubtask.AssignedMemberId == CurrentMemberId && !selectedSubtask.IsDocumentRequired)
+                    {
+                        <button @onclick="() => UpdateSubtaskStatusAsync(selectedSubtask)"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-sync-alt text-sm"></i>
+                            Cập nhật trạng thái
+                        </button>
+                    }
+                    else if (selectedSubtask.AssignedMemberId == CurrentMemberId && SubtaskAttachments == null && selectedSubtask.Status != AppTaskStatus.Done && selectedSubtask.IsDocumentRequired)
+                    {
+                        <!-- Thay nút Cập nhật trạng thái thành Nộp tài liệu -->
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Nộp tài liệu
+                        </button>
+                    }
+                    else if (selectedSubtask.AssignedMemberId == CurrentMemberId && SubtaskAttachments != null  && selectedSubtask.ReviewStatus == ReviewStatus.Rejected)
+                    {
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Nộp tài liệu mới
+                        </button>
+                    }
+                    else if (selectedSubtask.AssignedMemberId == CurrentMemberId && SubtaskAttachments != null  && selectedSubtask.ReviewStatus == ReviewStatus.Pending)
+                    {
+                        <button @onclick="ShowSubmitDocModal"
+                                class="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
+                            <i class="fas fa-upload text-sm"></i>
+                            Cập nhật tài liệu
+                        </button>
+                    }
+                </div>
+            </div>
+            }
+        </div>
+    </div>
+}
+
+<!-- Modal nộp tài liệu -->
+@if (showSubmitDocModal)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="HideSubmitDocModal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-md mx-auto relative animate-modal-pop" @onclick:stopPropagation>
+            <button @onclick="HideSubmitDocModal" class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent transition-all duration-200 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-upload text-blue-900"></i>
+                Nộp tài liệu
+            </h3>
+            @if (!string.IsNullOrEmpty(uploadErrorMessage))
+            {
+                <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-3 rounded mb-4 text-sm animate-pulse">
+                    <p>@uploadErrorMessage</p>
+                </div>
+            }
+            <EditForm Model="submitDocRequest" OnValidSubmit="HandleSubmitDoc" FormName="submitDoc" class="mt-4">
+                <DataAnnotationsValidator />
+                <div class="space-y-4">
+                    <div>
+                        <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                            <i class="fas fa-link text-gray-700"></i>
+                            URL tài liệu:
+                        </label>
+                        <InputText @bind-Value="submitDocRequest.DocUrl" class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300" placeholder="Nhập URL tài liệu..." />
+                        <ValidationMessage For="() => submitDocRequest.DocUrl" class="text-red-500 text-xs mt-1" />
+                    </div>
+                </div>
+                <div class="flex gap-3 mt-6">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:bg-blue-700 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 text-sm flex items-center justify-center gap-2 @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-upload"></i>
+                        @(isSubmitting ? "Đang nộp..." : "Nộp")
+                    </button>
+                    <button type="button" @onclick="HideSubmitDocModal" class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm flex items-center justify-center gap-2">
+                        <i class="fas fa-times-circle"></i>
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Thêm Edit Subtask Modal -->
+@if (showEditSubtaskModal && selectedSubtask != null)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="HideEditSubtaskModal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-3xl mx-auto relative animate-modal-pop" @onclick:stopPropagation>
+            <!-- Close button -->
+            <button @onclick="HideEditSubtaskModal"
+                    class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+
+            <!-- Header -->
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent transition-all duration-200 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-edit text-blue-900"></i>
+                Cập nhật Subtask
+            </h3>
+
+            <!-- Form -->
+            <EditForm Model="editSubtaskRequest" OnValidSubmit="HandleEditSubtask" FormName="editSubtask" class="mt-6 space-y-4">
+                <DataAnnotationsValidator />
+                <div class="grid @(IsLeader ? "sm:grid-cols-2" : "grid-cols-1") gap-6"> @*grid-cols-1 sm:grid-cols-2*@
+                    <!-- Cột trái -->
+                    <div class="space-y-4">
+                        @if (IsLeader)
+                        {
+                            <!-- Tiêu đề -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-signature text-gray-700"></i>
+                                    Tiêu đề:
+                                </label>
+                                <InputText @bind-Value="editSubtaskRequest.Title"
+                                           class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                           placeholder="Nhập tiêu đề subtask..." />
+                                <ValidationMessage For="() => editSubtaskRequest.Title" class="text-red-500 text-xs mt-1" />
+                            </div>
+
+                            <!-- Mô tả -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-align-left text-gray-700"></i>
+                                    Mô tả:
+                                </label>
+                                <InputTextArea @bind-Value="editSubtaskRequest.Description"
+                                               class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                               rows="4" placeholder="Nhập mô tả subtask..." />
+                                <ValidationMessage For="() => editSubtaskRequest.Description" class="text-red-500 text-xs mt-1" />
+                            </div>
+
+                            <!-- Loại task -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-tasks text-gray-700"></i>
+                                    Loại Task:
+                                </label>
+                                <InputSelect @bind-Value="editSubtaskRequest.TaskType"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    @foreach (var type in Enum.GetValues(typeof(TaskType)))
+                                    {
+                                        <option value="@type">@type</option>
+                                    }
+                                </InputSelect>
+                            </div>
+
+                            <!-- Người được giao -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-user text-gray-700"></i>
+                                    Người được giao:
+                                </label>
+                                <InputSelect @bind-Value="editSubtaskRequest.AssignedMemberId"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    <option value="">Chưa giao</option>
+                                    @foreach (var member in Members ?? new List<MemberDto>())
+                                    {
+                                        <option value="@member.MemberId">@member.Name</option>
+                                    }
+                                </InputSelect>
+                            </div>
+                        }
+                        else
+                        {
+                            <!-- Trạng thái -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-info text-gray-700"></i>
+                                    Trạng thái:
+                                </label>
+                                <InputSelect @bind-Value="editSubtaskRequest.Status"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    <option value="@AppTaskStatus.ToDo">Chưa làm</option>
+                                    <option value="@AppTaskStatus.InProgress">Đang làm</option>
+                                    <option value="@AppTaskStatus.Done">Hoàn thành</option>
+                                </InputSelect>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Cột phải -->
+                    <div class="space-y-4">
+                        @if (IsLeader)
+                        {
+                            <!-- Người phê duyệt -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-user-check text-gray-700"></i>
+                                    Người phê duyệt:
+                                </label>
+                                <InputSelect @bind-Value="editSubtaskRequest.ReviewerId"
+                                             class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50">
+                                    <option value="">Chưa chọn</option>
+                                    @foreach (var member in Members ?? new List<MemberDto>())
+                                    {
+                                        <option value="@member.MemberId">@member.Name</option>
+                                    }
+                                </InputSelect>
+                            </div>
+
+                            <!-- File đính kèm -->
+                            <div>
+                                <label class="block mb-1 text-sm font-semibold text-gray-700 flex items-center gap-2">
+                                    <i class="fas fa-paperclip text-gray-700"></i>
+                                    File đính kèm (URLs):
+                                </label>
+                                <InputText @bind-Value="editSubtaskAttachmentsInput"
+                                           class="border-2 border-blue-200 p-2 w-full rounded-lg focus:ring-4 focus:ring-blue-300 focus:border-blue-500 transition-all duration-200 text-base bg-blue-50 placeholder-blue-300"
+                                           placeholder="Cập nhật URLs, ví dụ: url1,url2" />
+                                <p class="text-gray-500 text-xs mt-1">Để trống nếu không cập nhật file đính kèm</p>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <!-- Nút điều khiển -->
+                <div class="flex gap-4 pt-6">
+                    <button type="submit"
+                            disabled="@isSubmitting"
+                            class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:bg-blue-700 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 text-sm flex items-center justify-center gap-2 @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                        <i class="fas fa-save"></i>
+                        @(isSubmitting ? "Đang lưu..." : "Lưu")
+                    </button>
+                    <button type="button" @onclick="HideEditSubtaskModal"
+                            class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm flex items-center justify-center gap-2">
+                        <i class="fas fa-times-circle"></i>
+                        Hủy
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Thêm Delete Subtask Confirmation Modal -->
+@if (showDeleteSubtaskModal && subtaskToDelete != null)
+{
+    <div class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 animate-fade-in" @onclick="CancelDeleteSubtask">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full mx-4 relative animate-modal-pop" @onclick:stopPropagation>
+            <button @onclick="CancelDeleteSubtask" class="absolute top-2 right-2 text-gray-400 hover:text-blue-700 transition-colors duration-200 text-lg">
+                <i class="fas fa-times"></i>
+            </button>
+            <h3 class="text-2xl font-extrabold bg-gradient-to-r from-blue-800 to-indigo-900 bg-clip-text text-transparent mb-4 text-center tracking-wide animate-slide-in-down drop-shadow-xl flex items-center justify-center gap-2">
+                <i class="fas fa-trash text-blue-900"></i>
+                Xác nhận xóa Subtask
+            </h3>
+            <p class="text-base text-gray-600 mb-4 text-center">Bạn có chắc muốn xóa subtask <strong>@subtaskToDelete.Title</strong>? Hành động này không thể hoàn tác.</p>
+            <div class="flex gap-3">
+                <button @onclick="ConfirmDeleteSubtaskAsync"
+                        disabled="@isSubmitting"
+                        class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold shadow-lg hover:from-blue-700 hover:to-sky-600 hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-400 animate-btn-pop text-sm @(isSubmitting ? "opacity-50 cursor-not-allowed" : "")">
+                    <i class="fas fa-check-circle mr-1"></i> @(isSubmitting ? "Đang xóa..." : "Xác nhận")
+                </button>
+                <button @onclick="CancelDeleteSubtask" class="flex-1 bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-200 hover:text-blue-900 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-200 text-sm">
+                    <i class="fas fa-times-circle mr-1"></i> Hủy
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    /* Enhanced Task Table Animations */
+    .animate-fade-in-up {
+        animation: fade-in-up 0.2s ease-out forwards;
+        opacity: 0;
+        transform: translateY(10px);
+        will-change: transform, opacity;
+    }
+
+    @@keyframes fade-in-up {
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    /* Modal pop animation */
+    .animate-modal-pop {
+        animation: modal-pop 0.2s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+        will-change: transform, opacity;
+    }
+
+    @@keyframes modal-pop {
+        0% {
+            transform: scale(0.9) translateY(-10px);
+            opacity: 0;
+        }
+        100% {
+            transform: scale(1) translateY(0);
+            opacity: 1;
+        }
+    }
+
+    /* Slide-in-down animation */
+    .animate-slide-in-down {
+        animation: slide-in-down 0.2s ease-out;
+        will-change: transform, opacity;
+    }
+
+    @@keyframes slide-in-down {
+        0% {
+            opacity: 0;
+            transform: translateY(-15px);
+        }
+        100% {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    /* Fade-in animation */
+    .animate-fade-in {
+        animation: fade-in 0.2s ease-in-out;
+        will-change: opacity;
+    }
+
+    @@keyframes fade-in {
+        0% { opacity: 0; }
+        100% { opacity: 1; }
+    }
+
+    /* Button pop animation */
+    .animate-btn-pop {
+        animation: btn-pop 0.2s ease-out;
+    }
+
+    @@keyframes btn-pop {
+        0% { transform: scale(0.97); }
+        50% { transform: scale(1.01); }
+        100% { transform: scale(1); }
+    }
+
+    /* Table fade-in animation */
+    .animate-table-fade-in {
+        animation: table-fade-in 0.5s ease-out;
+        will-change: transform, opacity;
+    }
+
+    @@keyframes table-fade-in {
+        0% {
+            opacity: 0;
+            transform: translateY(10px);
+        }
+        100% {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    /* Utility classes */
+    .line-clamp-2 {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    /* Enhanced shadows with better performance */
+    .shadow-2xl {
+        box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.15);
+    }
+
+    /* Glass morphism effect with optimized blur */
+    .backdrop-blur-lg {
+        backdrop-filter: blur(8px);
+    }
+
+    /* Improved hover effects */
+    .group:hover .group-hover\:scale-\[1\.02\] {
+        transform: scale(1.02);
+    }
+
+    /* Optimized transitions */
+    .transition-all {
+        transition: transform 0.2s ease-out, opacity 0.2s ease-out, background-color 0.2s ease-out;
+    }
+
+    /* Status indicator animations */
+    @@keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.6; }
+    }
+
+    .animate-pulse {
+        animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    /* Optimize table rendering */
+    .table-container {
+        contain: content;
+    }
+
+    /* Scroll behavior optimization */
+    .overflow-y-auto {
+        scroll-behavior: smooth;
+        overscroll-behavior: contain;
+    }
+
+    /* Modal overlay optimization */
+    .modal-overlay {
+        will-change: opacity;
+    }
+
+    /* Responsive design improvements */
+    @@media (max-width: 768px) {
+        .grid.grid-cols-\[3fr_2fr_3fr_3fr_2fr_2\.5fr\] {
+            grid-template-columns: 1fr;
+            gap: 0.75rem;
+        }
+    
+        .grid.grid-cols-4 {
+            grid-template-columns: 1fr;
+            gap: 0.75rem;
+        }
+    
+        .px-8 {
+            padding-left: 0.75rem;
+            padding-right: 0.75rem;
+        }
+
+        /* Reduce animations on mobile for performance */
+        .animate-fade-in-up,
+        .animate-table-fade-in {
+            animation: none;
+            transform: none;
+            opacity: 1;
+        }
+
+        .animate-modal-pop {
+            animation: modal-pop 0.2s ease-out;
+        }
+    }
+
+    /* Optimize input focus states */
+    input:focus,
+    select:focus,
+    textarea:focus {
+        outline: none;
+        transition: all 0.2s ease-out;
+    }
+
+    /* Optimize button hover states */
+    button:hover {
+        transition: transform 0.15s ease-out, background-color 0.15s ease-out;
+    }
+
+    /* Ensure modal content doesn't trigger reflow */
+    .modal-content {
+        transform: translateZ(0);
+    }
+
+    /* Optimize table row hover effects */
+    .task-row {
+        will-change: transform, background-color;
+    }
+
+    /* Optimize progress bar animation */
+    .progress-bar {
+        transition: width 0.3s ease-in-out;
+    }
+
+    /* Optimize backdrop blur for modals */
+    .modal-backdrop {
+        backdrop-filter: blur(4px);
+    }
+</style>
+
+@code {
+    [Parameter]
+    public string GroupId { get; set; }
+
+    [Parameter]
+    public bool IsLeader { get; set; }
+
+    [Parameter]
+    public string CurrentMemberId { get; set; }
+
+    [Parameter]
+    public List<MemberDto> Members { get; set; } = new List<MemberDto>();
+
+    [Parameter]
+    public EventCallback OnTasksChanged { get; set; }
+
+    private PagedResult<TaskDto>? pagedResult;
+    private string? errorMessage;
+    private bool showCreateTaskModal;
+    private TaskRequest taskRequest = new TaskRequest();
+    private bool showEditTaskModal;
+    private TaskDto? selectedTask;
+    private TaskRequest editTaskRequest = new TaskRequest();
+    private bool showDeleteTaskModal;
+    private TaskDto? taskToDelete;
+    private bool showTaskDetail;
+    private TaskFilterRequest filterRequest = new TaskFilterRequest
+    {
+        PageNumber = 1,
+        PageSize = 4
+    };
+
+    private string? attachmentsInput;
+    private string? createErrorMessage;
+
+    private int? VisibleSubtaskIndex = null;
+
+    private string? editAttachmentsInput;
+    private string? editErrorMessage;
+
+    private bool showCreateSubtaskModal;
+    private SubtaskRequest subtaskRequest = new SubtaskRequest();
+
+    // Thêm biến trạng thái cho Subtask Detail Modal
+    private bool showSubtaskDetail;
+    private SubtaskDto? selectedSubtask;
+
+    // Thêm biến trạng thái cho Edit Subtask Modal
+    private bool showEditSubtaskModal;
+    private SubtaskRequest editSubtaskRequest = new SubtaskRequest();
+    private string? editSubtaskAttachmentsInput;
+
+    // Thêm biến trạng thái cho Delete Subtask Modal
+    private bool showDeleteSubtaskModal;
+    private SubtaskDto? subtaskToDelete;
+
+    private bool isSubmitting = false;
+    private bool isLoading = false;
+    private bool isLoadingDetail = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTasks();
+    }
+
+    private async Task LoadTasks()
+    {
+        try
+        {
+            isLoading = true;
+            StateHasChanged();
+
+            var response = await ApiClient.PostAsync<PagedResult<TaskDto>, TaskFilterRequest>($"api/task/group/{GroupId}/filter", filterRequest);
+            if (response != null)
+            {
+                pagedResult = response;
+                foreach (var task in pagedResult.Items)
+                {
+                    await LoadTaskAttachments(task.TaskId);
+                    if (task.TaskType == TaskType.Code)
+                    {
+                        await LoadTaskHistories(task.TaskId);
+                    }
+                    if (task.Subtasks?.Any() == true)
+                    {
+                        foreach (var subtask in task.Subtasks)
+                        {
+                            await LoadSubtaskAttachments(subtask.TaskId, subtask.SubtaskId);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                pagedResult = new PagedResult<TaskDto> { Items = new List<TaskDto>(), TotalRecords = 0, PageNumber = 1, PageSize = filterRequest.PageSize };
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error loading tasks: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleSubtask(int index)
+    {
+        if (VisibleSubtaskIndex == index)
+            VisibleSubtaskIndex = null;
+        else
+            VisibleSubtaskIndex = index;
+    }
+
+    private async Task ApplyFilterAsync()
+    {
+        filterRequest.PageNumber = 1;
+        await LoadTasks();
+    }
+
+    private async Task ResetFilterAsync()
+    {
+        filterRequest = new TaskFilterRequest
+        {
+            PageNumber = 1,
+            PageSize = 4
+        };
+        await LoadTasks();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (pagedResult != null && filterRequest.PageNumber > 1)
+        {
+            filterRequest.PageNumber--;
+            await LoadTasks();
+        }
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (pagedResult != null && filterRequest.PageNumber < pagedResult.TotalPages)
+        {
+            filterRequest.PageNumber++;
+            await LoadTasks();
+        }
+    }
+
+    private void ShowCreateSubtaskModal(TaskDto task)
+    {
+        selectedTask = task;
+        subtaskRequest = new SubtaskRequest
+        {
+            TaskId = task.TaskId,
+            Status = AppTaskStatus.ToDo,
+            RepositoryUrl = selectedTask.RepositoryUrl,
+        };
+        showCreateSubtaskModal = true;
+        createErrorMessage = null;
+        StateHasChanged();
+    }
+
+    private async Task HandleCreateSubtask()
+    {
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            createErrorMessage = null;
+
+            if (!string.IsNullOrWhiteSpace(attachmentsInput))
+            {
+                subtaskRequest.Attachments = attachmentsInput.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(url => url.Trim())
+                    .ToList();
+            }
+            else
+            {
+                subtaskRequest.Attachments = null;
+            }
+
+            var response = await ApiClient.PostAsync<SubtaskDto, SubtaskRequest>($"/api/task/{subtaskRequest.TaskId}/subtasks", subtaskRequest);
+            if (response != null)
+            {
+                showCreateSubtaskModal = false;
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+            }
+            else
+            {
+                createErrorMessage = "Không thể tạo subtask. Vui lòng thử lại.";
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            createErrorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            createErrorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error creating subtask: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HideCreateSubtaskModal()
+    {
+        showCreateSubtaskModal = false;
+        subtaskRequest = new SubtaskRequest();
+        attachmentsInput = null;
+        createErrorMessage = null;
+        StateHasChanged();
+    }
+
+    private async Task ShowCreateTaskModal()
+    {
+        taskRequest = new TaskRequest
+        {
+            GroupId = GroupId,
+            Deadline = DateTime.Now.AddDays(7)
+        };
+        attachmentsInput = null;
+        createErrorMessage = null;
+        showCreateTaskModal = true;
+        StateHasChanged();
+    }
+
+    private async Task HideCreateTaskModal()
+    {
+        showCreateTaskModal = false;
+        createErrorMessage = null;
+        StateHasChanged();
+    }
+
+    private async Task HandleCreateTask()
+    {
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            createErrorMessage = null;
+
+            if (!string.IsNullOrWhiteSpace(attachmentsInput))
+            {
+                taskRequest.Attachments = attachmentsInput.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(url => url.Trim())
+                    .ToList();
+            }
+            else
+            {
+                taskRequest.Attachments = null;
+            }
+
+            var res = await ApiClient.PostAsync<object, TaskRequest>("/api/task", taskRequest);
+            if (res != null)
+            {
+                showCreateTaskModal = false;
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            createErrorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            createErrorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error adding task: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ShowTaskDetail(TaskDto task)
+    {
+        try
+        {
+            isLoadingDetail = true;
+            StateHasChanged();
+
+            selectedTask = task;
+
+            await LoadTaskAttachments(task.TaskId);
+
+            if (task.TaskType == TaskType.Code)
+            {
+                await LoadTaskHistories(task.TaskId);
+            }
+            showTaskDetail = true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Lỗi khi tải chi tiết task: " + ex.Message;
+            Console.WriteLine($"TaskManagement: Error showing task detail: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isLoadingDetail = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HideTaskDetailAsync()
+    {
+        showTaskDetail = false;
+        selectedTask = null;
+        StateHasChanged();
+    }
+
+    private async Task EditTaskAsync(TaskDto task)
+    {
+        selectedTask = task;
+        editTaskRequest = new TaskRequest
+        {
+            Title = task.Title,
+            Description = task.Description,
+            Deadline = task.Deadline,
+            AssignedMemberId = task.AssignedMemberId,
+            ReviewerId = task.ReviewerId, 
+            Status = task.Status,
+            GroupId = GroupId,
+            TaskType = task.TaskType,
+            Attachments = task.Attachments,
+            RepositoryUrl = task.RepositoryUrl
+        };
+        editAttachmentsInput = task.Attachments != null ? string.Join(", ", task.Attachments) : null;
+        showTaskDetail = false;
+        showEditTaskModal = true;
+        editErrorMessage = null;
+        StateHasChanged();
+    }
+
+    private async Task UpdateTaskStatusAsync(TaskDto task)
+    {
+        selectedTask = task;
+        editTaskRequest = new TaskRequest
+        {
+            Title = task.Title,
+            Description = task.Description,
+            Deadline = task.Deadline,
+            AssignedMemberId = task.AssignedMemberId,
+            ReviewerId = task.ReviewerId, 
+            Status = task.Status,
+            GroupId = GroupId,
+            TaskType = task.TaskType,
+            Attachments = task.Attachments
+        };
+        showTaskDetail = false;
+        showEditTaskModal = true;
+        editErrorMessage = null;
+        StateHasChanged();
+    }
+
+    private async Task HideEditTaskModal()
+    {
+        showEditTaskModal = false;
+        if (selectedTask == null)
+        {
+            selectedTask = null;
+            editTaskRequest = new TaskRequest();
+        }
+        editAttachmentsInput = null;
+        showTaskDetail = true;
+        StateHasChanged();
+    }
+
+    private async Task HandleEditTask()
+    {
+        if (selectedTask == null) return;
+
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            if (!IsLeader)
+            {
+                editTaskRequest.Title = selectedTask.Title;
+                editTaskRequest.Description = selectedTask.Description;
+                editTaskRequest.Deadline = selectedTask.Deadline;
+                editTaskRequest.AssignedMemberId = selectedTask.AssignedMemberId;
+                editTaskRequest.ReviewerId = selectedTask.ReviewerId;
+                editTaskRequest.TaskType = selectedTask.TaskType;
+            }
+
+            if (!string.IsNullOrWhiteSpace(editAttachmentsInput))
+            {
+                editTaskRequest.Attachments = editAttachmentsInput.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(url => url.Trim())
+                    .ToList();
+            }
+            else
+            {
+                editTaskRequest.Attachments = null;
+            }
+
+            var response = await ApiClient.PutAsync<TaskDto, TaskRequest>($"api/task/{selectedTask.TaskId}", editTaskRequest);
+            if (response != null)
+            {
+                showEditTaskModal = false;
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+                StateHasChanged();
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            await HideEditTaskModal();
+            editErrorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            await HideEditTaskModal();
+            editErrorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error editing task: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DeleteTaskAsync(string taskId)
+    {
+        if (!IsLeader)
+        {
+            errorMessage = "Chỉ leader mới có quyền xóa task.";
+            StateHasChanged();
+            return;
+        }
+
+        taskToDelete = pagedResult?.Items.FirstOrDefault(t => t.TaskId == taskId);
+        if (taskToDelete == null)
+        {
+            errorMessage = "Task không tồn tại.";
+            StateHasChanged();
+            return;
+        }
+
+        showTaskDetail = false;
+        showDeleteTaskModal = true;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmDeleteTask()
+    {
+        if (taskToDelete == null) return;
+
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            var response = await ApiClient.DeleteAsync<bool>($"api/task/{taskToDelete.TaskId}");
+            if (response)
+            {
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+                errorMessage = null;
+                showDeleteTaskModal = false;
+                taskToDelete = null;
+                StateHasChanged();
+            }
+            else
+            {
+                errorMessage = "Không thể xóa task. Vui lòng thử lại.";
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error deleting task: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task CancelDeleteTask()
+    {
+        showDeleteTaskModal = false;
+        taskToDelete = null;
+        showTaskDetail = true;
+        StateHasChanged();
+    }
+
+    private async Task ShowSubtaskDetail(SubtaskDto subtask)
+    {
+        try
+        {
+            isLoadingDetail = true;
+            StateHasChanged();
+
+            selectedSubtask = subtask;
+
+            await LoadSubtaskAttachments(subtask.TaskId, subtask.SubtaskId);
+
+            if (subtask.TaskType == TaskType.Code)
+            {
+                await LoadTaskHistories(subtask.TaskId);
+            }
+            showSubtaskDetail = true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Lỗi khi tải chi tiết subtask: " + ex.Message;
+            Console.WriteLine($"TaskManagement: Error showing subtask detail: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isLoadingDetail = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HideSubtaskDetailAsync()
+    {
+        showSubtaskDetail = false;
+        selectedSubtask = null;
+        StateHasChanged();
+    }
+
+    private async Task ShowEditSubtask(SubtaskDto subtask)
+    {
+        selectedSubtask = subtask;
+        editSubtaskRequest = new SubtaskRequest
+        {
+            TaskId = subtask.TaskId,
+            Title = subtask.Title,
+            Description = subtask.Description,
+            AssignedMemberId = subtask.AssignedMemberId,
+            ReviewerId = subtask.ReviewerId,
+            Status = subtask.Status,
+            TaskType = subtask.TaskType,
+            Attachments = subtask.Attachments
+        };
+        editSubtaskAttachmentsInput = subtask.Attachments != null ? string.Join(", ", subtask.Attachments) : null;
+        showSubtaskDetail = false;
+        showEditSubtaskModal = true;
+        StateHasChanged();
+    }
+
+    private async Task HideEditSubtaskModal()
+    {
+        showEditSubtaskModal = false;
+        if (selectedSubtask == null)
+        {
+            selectedSubtask = null;
+            editSubtaskRequest = new SubtaskRequest();
+        }
+        editSubtaskAttachmentsInput = null;
+        showSubtaskDetail = true;
+        StateHasChanged();
+    }
+
+    private async Task HandleEditSubtask()
+    {
+        if (selectedSubtask == null) return;
+
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            if (!IsLeader)
+            {
+                editSubtaskRequest.Title = selectedSubtask.Title;
+                editSubtaskRequest.Description = selectedSubtask.Description;
+                editSubtaskRequest.AssignedMemberId = selectedSubtask.AssignedMemberId;
+                editSubtaskRequest.ReviewerId = selectedSubtask.ReviewerId;
+                editSubtaskRequest.TaskType = selectedSubtask.TaskType;
+            }
+
+            if (!string.IsNullOrWhiteSpace(editSubtaskAttachmentsInput))
+            {
+                editSubtaskRequest.Attachments = editSubtaskAttachmentsInput.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(url => url.Trim())
+                    .ToList();
+            }
+            else
+            {
+                editSubtaskRequest.Attachments = null;
+            }
+
+            var response = await ApiClient.PutAsync<SubtaskDto, SubtaskRequest>($"api/task/{selectedSubtask.TaskId}/subtasks/{selectedSubtask.SubtaskId}", editSubtaskRequest);
+            if (response != null)
+            {
+                showEditSubtaskModal = false;
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+                StateHasChanged();
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            await HideEditSubtaskModal();
+            createErrorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            await HideEditSubtaskModal();
+            createErrorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error editing subtask: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task UpdateSubtaskStatusAsync(SubtaskDto subtask)
+    {
+        selectedSubtask = subtask;
+        editSubtaskRequest = new SubtaskRequest
+        {
+            TaskId = subtask.TaskId,
+            Title = subtask.Title,
+            Description = subtask.Description,
+            AssignedMemberId = subtask.AssignedMemberId,
+            ReviewerId = subtask.ReviewerId,
+            Status = subtask.Status,
+            TaskType = subtask.TaskType,
+            Attachments = subtask.Attachments
+        };
+        showSubtaskDetail = false;
+        showEditSubtaskModal = true;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmDeleteSubtask(SubtaskDto subtask)
+    {
+        if (!IsLeader)
+        {
+            errorMessage = "Chỉ leader mới có quyền xóa subtask.";
+            StateHasChanged();
+            return;
+        }
+
+        subtaskToDelete = subtask;
+        showSubtaskDetail = false;
+        showDeleteSubtaskModal = true;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmDeleteSubtaskAsync()
+    {
+        if (subtaskToDelete == null) return;
+
+        try
+        {
+            isSubmitting = true;
+            StateHasChanged();
+
+            var response = await ApiClient.DeleteAsync<bool>($"api/task/{subtaskToDelete.TaskId}/subtasks/{subtaskToDelete.SubtaskId}");
+            if (response)
+            {
+                await LoadTasks();
+                await OnTasksChanged.InvokeAsync();
+                errorMessage = null;
+                showDeleteSubtaskModal = false;
+                subtaskToDelete = null;
+                StateHasChanged();
+            }
+            else
+            {
+                errorMessage = "Không thể xóa subtask. Vui lòng thử lại.";
+            }
+        }
+        catch (ApplicationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi không xác định. Vui lòng thử lại sau.";
+            Console.WriteLine($"TaskManagement: Error deleting subtask: {ex.Message}, StackTrace: {ex.StackTrace}");
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task CancelDeleteSubtask()
+    {
+        showDeleteSubtaskModal = false;
+        subtaskToDelete = null;
+        showSubtaskDetail = true;
+        StateHasChanged();
+    }
+
+    private async Task CopyToClipboardAsync(string text)
+    {
+        await JSRuntime.InvokeVoidAsync("CopyToClipboard", text);
+    }
+
+    private bool showSubmitDocModal = false;
+    private DocUrlRequest submitDocRequest = new();
+    private string uploadErrorMessage = string.Empty;
+
+    private void ShowSubmitDocModal()
+    {
+        submitDocRequest = new DocUrlRequest();
+        uploadErrorMessage = string.Empty;
+        showSubmitDocModal = true;
+    }
+
+    private void HideSubmitDocModal()
+    {
+        showSubmitDocModal = false;
+        submitDocRequest = new DocUrlRequest();
+        uploadErrorMessage = string.Empty;
+    }
+
+    private async Task HandleSubmitDoc()
+    {
+        try
+        {
+            isSubmitting = true;
+            uploadErrorMessage = string.Empty;
+            StateHasChanged();
+
+            if (selectedSubtask != null)
+            {
+                var attachmentRequest = new DocUrlRequest { DocUrl = submitDocRequest.DocUrl };
+                var attachmentResponse = await ApiClient.PostAsync<TaskAttachment, DocUrlRequest>(
+                    $"/api/task/{selectedSubtask.TaskId}/subtasks/{selectedSubtask.SubtaskId}/attachments",
+                    attachmentRequest);
+
+                if (attachmentResponse != null)
+                {
+                    var subtaskKey = (selectedSubtask.TaskId, selectedSubtask.SubtaskId);
+                    subtaskAttachmentsCache.Remove(subtaskKey); // Xóa cache
+                    await LoadSubtaskAttachments(selectedSubtask.TaskId, selectedSubtask.SubtaskId); // Tải lại tài liệu subtask
+
+                    // Cập nhật selectedSubtask từ API
+                    var updatedSubtask = await ApiClient.GetFromJsonAsync<SubtaskDto>($"api/task/{selectedSubtask.TaskId}/subtasks/{selectedSubtask.SubtaskId}");
+                    if (updatedSubtask != null)
+                    {
+                        selectedSubtask.Status = updatedSubtask.Status;
+                        selectedSubtask.Progress = updatedSubtask.Progress;
+                        selectedSubtask.ReviewStatus = updatedSubtask.ReviewStatus;
+                    }
+
+                    // Làm mới danh sách task
+                    await LoadTasks();
+                    HideSubmitDocModal();
+                    await JSRuntime.InvokeVoidAsync("showToast", "Nộp tài liệu thành công!");
+                }
+                else
+                {
+                    uploadErrorMessage = "Lỗi khi nộp tài liệu.";
+                }
+            }
+            else if (selectedTask != null)
+            {
+                var attachmentRequest = new DocUrlRequest { DocUrl = submitDocRequest.DocUrl };
+                var attachmentResponse = await ApiClient.PostAsync<TaskAttachment, DocUrlRequest>(
+                    $"/api/task/{selectedTask.TaskId}/attachments",
+                    attachmentRequest);
+
+                if (attachmentResponse != null)
+                {
+                    taskAttachmentsCache.Remove(selectedTask.TaskId); // Xóa cache
+                    await LoadTaskAttachments(selectedTask.TaskId); // Tải lại tài liệu task
+
+                    // Cập nhật selectedTask từ API
+                    var updatedTask = await ApiClient.GetFromJsonAsync<TaskDto>($"api/task/{selectedTask.TaskId}");
+                    if (updatedTask != null)
+                    {
+                        selectedTask.Status = updatedTask.Status;
+                        selectedTask.Progress = updatedTask.Progress;
+                        selectedTask.ReviewStatus = updatedTask.ReviewStatus;
+                    }
+
+                    // Làm mới danh sách task
+                    await LoadTasks();
+                    HideSubmitDocModal();
+                    await JSRuntime.InvokeVoidAsync("showToast", "Nộp tài liệu thành công!");
+                }
+                else
+                {
+                    uploadErrorMessage = "Lỗi khi nộp tài liệu.";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            uploadErrorMessage = $"Lỗi: {ex.Message}";
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ReviewDocumentAsync(bool approve, string attachmentId)
+    {
+        try
+        {
+            isSubmitting = true;
+            uploadErrorMessage = string.Empty;
+            if (selectedSubtask != null)
+            {
+                var reviewRequest = new ReviewRequest { IsApproved = approve };
+                var reviewResponse = await ApiClient.PostAsync<bool, ReviewRequest>(
+                    $"/api/task/{selectedSubtask.TaskId}/subtasks/{selectedSubtask.SubtaskId}/review",
+                    reviewRequest);
+
+                if (reviewResponse)
+                {
+                    var subtaskKey = (selectedSubtask.TaskId, selectedSubtask.SubtaskId);
+                    subtaskAttachmentsCache.Remove(subtaskKey); // Xóa cache
+                    await LoadSubtaskAttachments(selectedSubtask.TaskId, selectedSubtask.SubtaskId); // Tải lại tài liệu
+
+                    // Cập nhật selectedSubtask từ API
+                    var updatedSubtask = await ApiClient.GetFromJsonAsync<SubtaskDto>($"api/task/{selectedSubtask.TaskId}/subtasks/{selectedSubtask.SubtaskId}");
+                    if (updatedSubtask != null)
+                    {
+                        selectedSubtask = updatedSubtask;
+                    }
+
+                    // Làm mới danh sách task
+                    await LoadTasks();
+                    await JSRuntime.InvokeVoidAsync("showToast", approve ? "Duyệt tài liệu thành công!" : "Từ chối tài liệu thành công!");
+                }
+                else
+                {
+                    uploadErrorMessage = "Lỗi khi xử lý đánh giá tài liệu";
+                }
+            }
+            else if (selectedTask != null)
+            {
+                var reviewRequest = new ReviewRequest { IsApproved = approve };
+                var reviewResponse = await ApiClient.PostAsync<bool, ReviewRequest>(
+                    $"/api/task/{selectedTask.TaskId}/review",
+                    reviewRequest);
+
+                if (reviewResponse)
+                {
+                    taskAttachmentsCache.Remove(selectedTask.TaskId); // Xóa cache
+                    await LoadTaskAttachments(selectedTask.TaskId); // Tải lại tài liệu
+
+                    // Cập nhật selectedTask từ API
+                    var updatedTask = await ApiClient.GetFromJsonAsync<TaskDto>($"api/task/{selectedTask.TaskId}");
+                    if (updatedTask != null)
+                    {
+                        selectedTask = updatedTask;
+                    }
+
+                    // Làm mới danh sách task
+                    await LoadTasks();
+                    await JSRuntime.InvokeVoidAsync("showToast", approve ? "Duyệt tài liệu thành công!" : "Từ chối tài liệu thành công!");
+                }
+                else
+                {
+                    uploadErrorMessage = "Lỗi khi xử lý đánh giá tài liệu.";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            uploadErrorMessage = $"Lỗi: {ex.Message}";
+        }
+        finally
+        {
+            isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private TaskAttachment? TaskAttachments { get; set; }
+    private TaskAttachment? SubtaskAttachments { get; set; }
+    private List<TaskHistory> TaskHistories { get; set; } = new();
+    private Dictionary<string, TaskAttachment> taskAttachmentsCache = new Dictionary<string, TaskAttachment>();
+    private Dictionary<string, List<TaskHistory>> taskHistoriesCache = new Dictionary<string, List<TaskHistory>>();
+
+    private async Task LoadTaskAttachments(string taskId)
+    {
+        try
+        {
+            taskAttachmentsCache.Remove(taskId); // Luôn xóa cache để tải dữ liệu mới
+            var response = await ApiClient.GetFromJsonAsync<TaskAttachment>($"api/task/{taskId}/attachment");
+            if (response != null && string.IsNullOrEmpty(response.SubtaskId)) // Chỉ lấy tài liệu của task cha
+            {
+                taskAttachmentsCache[taskId] = response;
+                if (selectedTask != null && selectedTask.TaskId == taskId)
+                {
+                    TaskAttachments = response; // Cập nhật TaskAttachments chỉ khi taskId khớp
+                }
+            }
+            else
+            {
+                taskAttachmentsCache.Remove(taskId);
+                if (selectedTask != null && selectedTask.TaskId == taskId)
+                {
+                    TaskAttachments = null;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading attachments for task {taskId}: {ex.Message}");
+            taskAttachmentsCache.Remove(taskId);
+            if (selectedTask != null && selectedTask.TaskId == taskId)
+            {
+                TaskAttachments = null;
+            }
+        }
+        StateHasChanged();
+    }
+
+    private async Task LoadTaskHistories(string taskId)
+    {
+        var taskHistories = await ApiClient.GetFromJsonAsync<List<TaskHistory>>($"api/task/{taskId}/history");
+
+        if(taskHistories != null)
+        {
+            TaskHistories = taskHistories;
+        }
+        else
+        {
+            TaskHistories = new List<TaskHistory>();
+        }
+    }
+
+    private Dictionary<(string taskId, string subtaskId), TaskAttachment> subtaskAttachmentsCache = new();
+
+    private async Task LoadSubtaskAttachments(string taskId, string subtaskId)
+    {
+        var key = (taskId, subtaskId);
+        try
+        {
+            subtaskAttachmentsCache.Remove(key); // Luôn xóa cache để tải dữ liệu mới
+            var response = await ApiClient.GetFromJsonAsync<TaskAttachment>($"api/task/{taskId}/subtasks/{subtaskId}/attachment");
+            if (response != null)
+            {
+                subtaskAttachmentsCache[key] = response;
+                if (selectedSubtask != null && selectedSubtask.TaskId == taskId && selectedSubtask.SubtaskId == subtaskId)
+                {
+                    SubtaskAttachments = response; // Cập nhật SubtaskAttachments chỉ khi taskId và subtaskId khớp
+                }
+            }
+            else
+            {
+                subtaskAttachmentsCache.Remove(key);
+                if (selectedSubtask != null && selectedSubtask.TaskId == taskId && selectedSubtask.SubtaskId == subtaskId)
+                {
+                    SubtaskAttachments = null;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading attachments for subtask {subtaskId}: {ex.Message}");
+            subtaskAttachmentsCache.Remove(key);
+            if (selectedSubtask != null && selectedSubtask.TaskId == taskId && selectedSubtask.SubtaskId == subtaskId)
+            {
+                SubtaskAttachments = null;
+            }
+        }
+        StateHasChanged();
+    }
+
+    private string GetReviewStatusColor(ReviewStatus status)
+    {
+        return status switch
+        {
+            ReviewStatus.Approved => "text-green-600",
+            ReviewStatus.Rejected => "text-red-600",
+            ReviewStatus.Pending => "text-yellow-600",
+            _ => "text-gray-600"
+        };
+    }
+
+    private bool isFilterVisible = true;
+
+    private void ToggleFilter()
+    {
+        isFilterVisible = !isFilterVisible;
+    }
+}
+
+<script>
+window.CopyToClipboard = async (text) => {
+    try {
+        await navigator.clipboard.writeText(text);
+        // Hiển thị toast thông báo
+        const toast = document.createElement('div');
+        toast.className = 'fixed bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg z-[9999]';
+        toast.textContent = 'Đã sao chép URL';
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), 2000);
+    } catch (err) {
+        console.error('Lỗi sao chép: ', err);
+        alert('Không thể sao chép URL. Vui lòng thử lại.');
+    }
+};
+</script>

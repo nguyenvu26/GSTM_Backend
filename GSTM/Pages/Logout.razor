@@ -1,0 +1,122 @@
+﻿@page "/logout"
+@layout LoginLayout
+@using GSTM.Pages.Shared
+@using GSTM.Services
+@using GSTM.Utilities
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@using Microsoft.AspNetCore.SignalR.Client
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ApiClient ApiClient
+@inject SignalRService SignalRService
+@inject ProtectedLocalStorage localStorage
+@inject NotificationService NotificationService
+
+<style>
+    .logout-container {
+        background-image: url('https://images.unsplash.com/photo-1515268064940-5150b7c29f35?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D');
+        background-size: cover;
+        background-position: center;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+    }
+
+        .logout-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 1;
+        }
+
+    .logout-card {
+        position: relative;
+        z-index: 2;
+        background: rgba(255, 255, 255, 0.1);
+        backdrop-filter: blur(15px);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 20px;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+        padding: 2rem 3rem;
+        text-align: center;
+        max-width: 400px;
+        color: yellow;
+        font-size: 1.2rem;
+        animation: fadeIn 0.8s ease-out;
+    }
+
+    @@keyframes fadeIn {
+        from {
+            opacity: 0;
+            transform: translateY(20px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+</style>
+
+<div class="logout-container">
+    <div class="logout-card">
+        <p>Đang đăng xuất, vui lòng chờ...</p>
+    </div>
+</div>
+
+@code {
+    private bool logoutCompleted = false;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // Lấy userId từ trạng thái xác thực
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var userId = authState.User.FindFirst("memberId")?.Value;
+
+            // Gọi phương thức Logout trong ChatHub và hủy kết nối SignalR
+            if (!string.IsNullOrEmpty(userId))
+            {
+                var hubConnection = SignalRService.GetHubConnection();
+                if (hubConnection != null && hubConnection.State == HubConnectionState.Connected)
+                {
+                    await hubConnection.InvokeAsync("Logout", userId);
+                    Console.WriteLine("[Logout] Called Logout method in ChatHub.");
+                }
+                await SignalRService.DisposeAsync();
+                Console.WriteLine("[Logout] SignalRService connection disposed.");
+            }
+
+            // Gọi API đăng xuất
+            await ApiClient.PostAsync<object, object>("api/member/logout", null);
+
+            // Xóa trạng thái phiên
+            await localStorage.DeleteAsync("sessionState");
+
+            // Xóa tất cả thông báo
+            NotificationService.Clear();
+
+            // Cập nhật trạng thái xác thực
+            await ((CustomAuthStateProvider)AuthStateProvider).MarkUserAsLoggedOut();
+            logoutCompleted = true;
+
+            // Chuyển hướng đến trang đăng nhập
+            Navigation.NavigateTo("/login", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Đã xảy ra lỗi khi đăng xuất: " + ex.Message;
+            Console.WriteLine($"[Logout] Error: {ex.Message}, StackTrace: {ex.StackTrace}");
+            StateHasChanged();
+        }
+    }
+}

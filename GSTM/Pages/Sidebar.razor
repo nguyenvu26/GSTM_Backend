@@ -1,0 +1,78 @@
+﻿@using GSTM.Dtos
+@using GSTM.Enums
+@using Microsoft.AspNetCore.Components.Web
+@inject NavigationManager Navigation
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<nav class="w-64 bg-gradient-to-b from-indigo-50 to-white p-6 fixed top-[60px] h-[calc(100vh-60px)] z-50 shadow-md border-r border-indigo-100 rounded-tr-2xl rounded-br-2xl">
+    <!-- Logo/Group Name -->
+    <div class="mb-6 flex items-center gap-2 text-indigo-700">
+        <div class="bg-indigo-100 p-1.5 rounded-xl">
+            <i class="fas fa-graduation-cap text-lg"></i>
+        </div>
+        <h2 class="text-lg font-semibold text-gray-800 leading-tight truncate">@Group?.Name</h2>
+    </div>
+
+    <!-- Navigation -->
+    <ul class="space-y-1 text-sm font-medium">
+        <li>
+            <button @onclick="() => SetActiveTab(Tab.Progress)"
+                    class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all
+                    @(ActiveTab == Tab.Progress
+                                            ? "bg-indigo-100 text-indigo-700 shadow-inner"
+                                            : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600")">
+                <i class="fas fa-chart-line"></i>
+                Tiến độ
+            </button>
+        </li>
+        <li>
+            <button @onclick="() => SetActiveTab(Tab.Members)"
+                    class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all
+                    @(ActiveTab == Tab.Members
+                                            ? "bg-indigo-100 text-indigo-700 shadow-inner"
+                                            : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600")">
+                <i class="fas fa-user-graduate"></i>
+                Thành viên
+            </button>
+        </li>
+        <li>
+            <button @onclick="() => SetActiveTab(Tab.Tasks)"
+                    class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all
+                    @(ActiveTab == Tab.Tasks
+                                            ? "bg-indigo-100 text-indigo-700 shadow-inner"
+                                            : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600")">
+                <i class="fas fa-clipboard-list"></i>
+                Quản lý Task
+            </button>
+        </li>
+        <li>
+            <button @onclick="() => SetActiveTab(Tab.Chat)"
+                    class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all
+                    @(ActiveTab == Tab.Chat
+                                            ? "bg-indigo-100 text-indigo-700 shadow-inner"
+                                            : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600")">
+                <i class="fas fa-comments"></i>
+                Trò chuyện
+            </button>
+        </li>
+    </ul>
+
+    <!-- Divider -->
+    <hr class="my-6 border-t border-indigo-100" />
+</nav>
+
+@code {
+    [Parameter]
+    public GroupDto? Group { get; set; }
+
+    [Parameter]
+    public Tab ActiveTab { get; set; }
+
+    [Parameter]
+    public EventCallback<Tab> ActiveTabChanged { get; set; }
+
+    private async Task SetActiveTab(Tab tab)
+    {
+        await ActiveTabChanged.InvokeAsync(tab);
+    }
+}
